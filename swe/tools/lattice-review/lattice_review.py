@@ -2286,6 +2286,15 @@ def ensure_lattice(argv):
     os.execv(command[0], command + [os.path.abspath(__file__), *argv])
 
 
+class Server(ThreadingHTTPServer):
+    # A browser that reloads or leaves a page drops its open requests, often while
+    # the dashboard's background refresh is being answered. Writing to that
+    # closed connection is no fault here, so it prints no traceback.
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            super().handle_error(request, client_address)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -2304,7 +2313,7 @@ def main(argv=None):
         sys.exit("lattice is not on PATH")
     port = args.port or ctx.config.get("dashboard_port", 8799)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(ctx))
+    server = Server(("127.0.0.1", port), make_handler(ctx))
     print("board with review on port %d (board %s, repo %s, actor %s, logs %s)" % (port, ctx.board, ctx.repo, ctx.actor, ctx.state))
     print("Open this link once in each browser you use; it signs that browser in until the board stops:")
     print("http://127.0.0.1:%d/?key=%s" % (port, ctx.key), flush=True)
