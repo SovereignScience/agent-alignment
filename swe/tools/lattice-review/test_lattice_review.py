@@ -874,6 +874,22 @@ class PureTests(RepoFixture):
         for value in ("http://127.0.0.1:1", "https://127.0.0.1:8798", "http://localhost:8798", "null", ""):
             self.assertFalse(lr.same_origin(value, "127.0.0.1:8798"), value)
 
+    def test_a_dropped_connection_prints_no_traceback_and_other_errors_still_do(self):
+        server = lr.Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        try:
+            for error, shown in ((BrokenPipeError(32, "Broken pipe"), False),
+                                 (ConnectionResetError(104, "Connection reset by peer"), False),
+                                 (ValueError("a real bug"), True)):
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    try:
+                        raise error
+                    except Exception:
+                        server.handle_error(None, ("127.0.0.1", 1))
+                self.assertEqual(type(error).__name__ in err.getvalue(), shown, error)
+        finally:
+            server.server_close()
+
 
 @unittest.skipUnless(HAVE_MODULE, "lattice not importable; use the Python that has lattice installed")
 class NativeGitTests(RepoFixture):
