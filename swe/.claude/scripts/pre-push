@@ -8,19 +8,22 @@ anywhere, a commit whose author or committer is not this clone's user, or a
 branch named for an agent. If git cannot work out what is being pushed, the push
 is refused.
 In a repository with a .privacy-allow file, privacy_check.py checks each pushed
-commit first, and any finding refuses the push without asking.
+commit first, against the .privacy-allow the remote already has, and any finding
+refuses the push without asking. A push that adds lines to that file lists them,
+with the findings only they accept, and asks for y.
 An executable pre-push.local beside this hook runs after it.
 """
 import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 # git and pre-push.local resolve from root-owned directories, never from a PATH
 # that a project venv put first.
 os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
-from privacy_check import AllowError, GitError, check_push, git, report
+from privacy_check import ALLOW, AllowError, GitError, check_push, git, report
 try:
     from tells_check import find_tells
 except ImportError:
@@ -35,42 +38,107 @@ ZERO = "0" * 40
 AGENT_BRANCH = re.compile(r"^refs/heads/(claude|codex|copilot|cursor|devin|gemini)/", re.I)
 
 
-def pushed(updates, remote):
-    """(local tip, the ref's commit on the remote or None, the commits it adds) for each ref being pushed;
-    a deleted ref adds none. Only what this remote already has is left out: a commit another remote has
-    may still be new here."""
-    known = ["--not", "--remotes=" + remote] if remote in git("remote").split() else []
+def covered(ranges):
+    """Whether the privacy check applies to this push, read offline so that a push it does not apply to makes
+    no network call, and before anything is left out as already on the remote: any commit in a pushed tip's
+    history touched .privacy-allow, or a pushed tip, a ref's commit on the remote, a local branch or a
+    remote-tracking branch of any remote holds it."""
+    tips = [tip for _, tip, _, _ in ranges]
+    if tips and git("rev-list", "-1", "--full-history", "--stdin", "--", ALLOW,
+                    stdin="\n".join(tips).encode()).strip():
+        return True
+    revs = [rev for _, tip, old, _ in ranges for rev in (tip, old) if rev]
+    revs += git("for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes").split()
+    listed = git("cat-file", "--batch-check", stdin="\n".join("%s:%s" % (rev, ALLOW) for rev in revs).encode())
+    return any(not line.endswith(" missing") for line in listed.splitlines())
+
+
+def label(url):
+    """How a refusal names the push destination: scheme://host for such an address, with no user part, path,
+    query or fragment, and "the push destination" for any other, such as a path, an scp-style address or a
+    <transport>::address, so that no credential or path is ever printed."""
+    parts = urllib.parse.urlsplit(url) if "://" in url and "::" not in url else None
+    host = parts.netloc.rpartition("@")[2] if parts else ""
+    return "%s://%s" % (parts.scheme, host) if host else "the push destination"
+
+
+def destination(remote, url):
+    """What the push destination has, asked of url, the address Git pushes to: the commit of its default
+    branch, or None when it has none or this clone lacks it; the commits its refs point to that this clone
+    has, since one it lacks only means more is checked; and, when this clone lacks the default branch, what
+    to fetch, for check_push to refuse a ref that would be judged by that branch's .privacy-allow. A url that
+    cannot be read refuses the push."""
+    # Git has already applied url.insteadOf and pushInsteadOf to url. A rule url.<url>.insteadOf=<url>, added
+    # after any GIT_CONFIG_COUNT entries the caller set, is the longest match for url, so the lookup reads the
+    # address Git pushes to. A rule just as long, read before it, can still win; the comparison refuses that.
+    env, count = dict(os.environ), int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    env.update({"GIT_CONFIG_COUNT": str(count + 1), "GIT_CONFIG_KEY_%d" % count: "url.%s.insteadOf" % url,
+                "GIT_CONFIG_VALUE_%d" % count: url})
+    if git("ls-remote", "--get-url", "--", url, env=env).strip() != url:
+        raise GitError("%s cannot be confirmed, because a url.insteadOf rule rewrites it again" % label(url))
+    # A stalled server must not hang the push: the lookup gets 60 seconds, then the push is refused. Its
+    # stderr is never shown, since a transport can echo the address with its credentials.
+    try:
+        listing = subprocess.run(["git", "ls-remote", "--symref", "--", url], capture_output=True, timeout=60,
+                                 env=env)
+    except subprocess.TimeoutExpired:
+        raise GitError("could not read %s: git ls-remote timed out after 60 seconds" % label(url))
+    if listing.returncode != 0:
+        raise GitError("could not read %s: git ls-remote exited %d" % (label(url), listing.returncode))
+    refs, head = {}, None
+    for line in listing.stdout.decode("utf-8", "replace").splitlines():
+        value, name = line.split("\t")
+        if not value.startswith("ref: "):
+            refs[name] = value
+        elif name == "HEAD":
+            head = value[len("ref: "):]
+    listed = git("cat-file", "--batch-check", stdin="\n".join(sorted(set(refs.values()))).encode())
+    has = [line.split()[0] for line in listed.splitlines() if not line.endswith(" missing")]
+    default = refs.get(head)
+    if default is None or default in has:
+        return default, has, None
+    if remote in git("remote").split() and git("remote", "get-url", remote).strip() == url:
+        fetch = "fetch first"
+    else:
+        fetch = "fetch from %s first" % label(url)
+    return None, has, "the destination's default branch %s is at %s, which is not in this clone; %s" % (
+        head, default[:12], fetch)
+
+
+def pushed(updates, has):
+    """(the ref on the remote, its new value, its commit there or None, the commits it adds) for each ref being
+    pushed; a deleted ref adds none. has holds the commits the destination is known to have, and only those are
+    left out: a commit another remote has may still be new here."""
     ranges = []
     for line in updates.splitlines():
         parts = line.split()
         if len(parts) != 4:
             raise GitError("unexpected push input: %r" % line[:120])
-        local_sha, remote_sha = parts[1], parts[3]
+        local_sha, remote_ref, remote_sha = parts[1], parts[2], parts[3]
         if local_sha == ZERO:
             continue
         if remote_sha == ZERO:
-            ranges.append((local_sha, None, git("rev-list", local_sha, *known).split()))
+            wanted = "\n".join([local_sha] + ["^" + sha for sha in has])
+            ranges.append((remote_ref, local_sha, None, git("rev-list", "--stdin", stdin=wanted.encode()).split()))
             continue
         try:
             git("cat-file", "-e", remote_sha + "^{commit}")
         except GitError:
             raise GitError("remote commit %s is not in this clone; fetch first" % remote_sha[:12])
-        ranges.append((local_sha, remote_sha, git("rev-list", "%s..%s" % (remote_sha, local_sha)).split()))
+        ranges.append((remote_ref, local_sha, remote_sha,
+                       git("rev-list", "%s..%s" % (remote_sha, local_sha)).split()))
     return ranges
 
 
-def public_commit(updates, remote):
+def public_commit(updates, default):
     """A commit the remote already has, whose files show which words are public there: the old tip of a
-    ref being pushed, else the remote's default branch, else None."""
+    ref being updated, which pushed() has found in this clone, else default, the remote's default branch or
+    None. A deleted ref's old tip is never read, so this clone need not have it."""
     for line in updates.splitlines():
-        if line.split()[3] != ZERO:
-            return line.split()[3]
-    if remote not in git("remote").split():
-        return None
-    try:
-        return git("rev-parse", "--verify", "-q", "refs/remotes/%s/HEAD^{commit}" % remote).strip()
-    except GitError:
-        return None
+        _, local_sha, _, remote_sha = line.split()
+        if local_sha != ZERO and remote_sha != ZERO:
+            return remote_sha
+    return default
 
 
 def measure(shas):
@@ -130,10 +198,17 @@ def confirm(summary):
 def main():
     updates = sys.stdin.read()
     try:
-        remote = sys.argv[1] if len(sys.argv) > 1 else ""
-        ranges = pushed(updates, remote)
-        shas = list(dict.fromkeys(sha for _, _, commits in ranges for sha in commits))
-        private = check_push(ranges, public_commit(updates, remote))
+        remote, url = sys.argv[1], sys.argv[2]
+        cached = git("rev-parse", "--remotes=" + remote).split() if remote in git("remote").split() else []
+        ranges = pushed(updates, cached)
+        default = lacking = None
+        applies = covered(ranges)
+        if applies:
+            default, has, lacking = destination(remote, url)
+            ranges = pushed(updates, has)
+        shas = list(dict.fromkeys(sha for _, _, _, commits in ranges for sha in commits))
+        private, accepted, allow_lines = check_push(ranges, public_commit(updates, default), default, lacking,
+                                                    applies)
         doc_lines, all_lines, new_docs, tells = measure(shas)
         others, branches = not_mine(shas), agent_branches(updates)
     except (GitError, AllowError) as err:
@@ -149,11 +224,16 @@ def main():
         summary += "\nNot authored and committed by you: " + ", ".join(others) + "."
     if branches:
         summary += "\nBranch named for an agent: " + ", ".join(branches) + "."
+    if allow_lines:
+        summary += "\nNew lines in %s:\n  %s" % (ALLOW, "\n  ".join(allow_lines))
+    if accepted:
+        summary += "\nFindings only those lines accept:\n" + "\n".join(
+            "  %s: %s: %s" % (f.where, f.kind, f.value) for f in accepted)
     over = (len(shas) > MAX_COMMITS or doc_lines > MAX_DOC_LINES or all_lines > MAX_LINES
-            or new_docs or tells or others or branches)
+            or new_docs or tells or others or branches or allow_lines)
     if over:
-        limits = "Limits: %d commits, %d lines, %d doc lines, no new docs, no tells, your commits only." % (
-            MAX_COMMITS, MAX_LINES, MAX_DOC_LINES)
+        limits = ("Limits: %d commits, %d lines, %d doc lines, no new docs, no tells, your commits only, "
+                  "no new %s lines." % (MAX_COMMITS, MAX_LINES, MAX_DOC_LINES, ALLOW))
         if not confirm(summary + "\n" + limits):
             return 1
     else:
