@@ -44,7 +44,7 @@ class PrivacyHooks(unittest.TestCase):
             (self.root / folder).mkdir(parents=True)
         self.repo = work / "public-kit"
         self.remote = self.root / "remote.git"
-        self.git(self.root, "init", "-q", "--bare", str(self.remote))
+        self.git(self.root, "init", "-q", "--bare", "-b", "main", str(self.remote))
         self.git(work, "init", "-q", "-b", "main", "public-kit")
         for key, value in (("user.name", "Quentin Marlowe"), ("user.email", "quentin@example.org")):
             self.git(self.repo, "config", key, value)
@@ -74,12 +74,20 @@ class PrivacyHooks(unittest.TestCase):
         skip = [] if hooks else ["-c", "core.hooksPath=%s" % (self.root / "no-hooks")]
         return self.git(self.repo, *skip, "commit", "-q", "-m", message, check=False)
 
-    def push(self, remote="origin", hooks=True):
+    def push(self, remote="origin", hooks=True, ref="main"):
         skip = [] if hooks else ["-c", "core.hooksPath=%s" % (self.root / "no-hooks")]
-        return self.git(self.repo, *skip, "push", "-q", remote, "main", check=False)
+        return self.git(self.repo, *skip, "push", "-q", remote, ref, check=False)
 
     def head(self):
         return self.git(self.repo, "rev-parse", "HEAD").stdout.strip()
+
+    def commit_in(self, bare, branch):
+        """Point branch in a bare repository at a commit made there, which this clone lacks; returns that commit."""
+        empty = self.git(bare, "hash-object", "-t", "tree", "/dev/null").stdout.strip()
+        moved = self.git(bare, "-c", "user.name=Quentin Marlowe", "-c", "user.email=quentin@example.org",
+                         "commit-tree", empty, "-m", "chore: move on").stdout.strip()
+        self.git(bare, "update-ref", "refs/heads/" + branch, moved)
+        return moved
 
     def refused(self, done, *expected):
         self.assertNotEqual(done.returncode, 0, done.stderr)
@@ -158,18 +166,30 @@ class PrivacyHooks(unittest.TestCase):
         self.refused(done, "guide.cfg:1: name: quillmore-dairy")
         self.assertNotIn("name: toolbox", done.stderr)
 
-    def test_an_allowed_value_passes_and_a_credential_never_does(self):
+    def test_an_allow_line_needs_a_file_and_never_takes_a_credential(self):
         self.write("package.json", joined('{"author', '": "Ottoline Varga"}\n'))
         self.refused(self.commit("chore: add the package"), "named field: Ottoline Varga")
         self.write(".privacy-allow", "# public values\nOttoline Varga\n")
+        self.refused(self.commit("chore: add the package"), "line 2 of .privacy-allow names Ottoline,", "<path> <value>")
+        self.write(".privacy-allow", "# public values\npackage.json Ottoline Varga\n")
         self.assertEqual(self.commit("chore: add the package").returncode, 0)
         self.write("config.py", 'API = "%s"\n' % TOKEN)
         done = self.commit("feat: add the config")
         self.refused(done, "config.py:1: credential: value not shown", "rotate it")
-        self.write(".privacy-allow", "# public values\n%s\n" % TOKEN)
+        self.write(".privacy-allow", "# public values\npackage.json Ottoline Varga\nconfig.py %s\n" % TOKEN)
         done = self.commit("feat: add the config")
-        self.refused(done, "line 2 of .privacy-allow has a credential shape")
+        self.refused(done, "line 3 of .privacy-allow has a credential shape")
         self.assertNotIn(TOKEN, done.stderr)
+
+    def test_an_allowed_value_passes_only_in_the_file_it_is_listed_for(self):
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        done = self.commit("docs: add the contact")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.write("notes.cfg", "mail %s\n" % EMAIL)
+        self.refused(self.commit("docs: add notes"), "notes.cfg:1: email: " + EMAIL)
+        self.write("notes.cfg", "steady\n")
+        self.refused(self.commit("docs: reply to " + EMAIL), "commit message:1: email: " + EMAIL)
 
     def test_a_password_inside_a_url_stays_a_hidden_credential(self):
         secret = joined("Sup3r", "S3cretValue9")
@@ -178,7 +198,7 @@ class PrivacyHooks(unittest.TestCase):
         done = self.commit("feat: add the database")
         self.refused(done, "db.cfg:1: credential: value not shown")
         self.assertNotIn(secret, done.stderr)
-        self.write(".privacy-allow", "# public values\n%s@%s\n" % (secret, host))
+        self.write(".privacy-allow", "# public values\ndb.cfg %s@%s\n" % (secret, host))
         done = self.commit("feat: add the database")
         self.refused(done, "db.cfg:1: credential: value not shown")
         self.assertNotIn(secret, done.stderr)
@@ -324,6 +344,332 @@ class PrivacyHooks(unittest.TestCase):
         self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
         self.assertEqual(self.push("private", hooks=False).returncode, 0)
         self.refused(self.push(), "setup.cfg:1: home path", "Git cancelled the push")
+
+    def test_a_commit_the_fetch_repository_has_is_checked_on_the_way_to_a_push_address_without_it(self):
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        mirror = self.root / "mirror.git"
+        self.git(self.root, "init", "-q", "--bare", "-b", "main", str(mirror))
+        self.git(self.repo, "remote", "set-url", "--push", "origin", str(mirror))
+        self.refused(self.push(), "setup.cfg:1: home path", "Git cancelled the push")
+        self.assertEqual(self.git(mirror, "for-each-ref").stdout, "")
+
+    def test_a_new_branch_is_judged_by_the_destination_default_branch_this_clone_has_not_cached(self):
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact").returncode, 0)
+        self.assertEqual(self.push(hooks=False, ref="main:trunk").returncode, 0)
+        self.git(self.remote, "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.git(self.repo, "update-ref", "-d", "refs/remotes/origin/trunk")
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        done = self.push(ref="side")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("New lines in .privacy-allow", done.stderr)
+
+    def test_a_push_address_that_cannot_be_read_refuses_the_push_without_printing_its_query_or_git_error(self):
+        update = self.root / "update"
+        update.write_text("refs/heads/main %s refs/heads/main %s\n" % (self.head(), "0" * 40))
+        gone = self.root / "gone.git"
+        for address in ("file://%s?token=fake-secret" % gone, "transport::https://u:fake-secret@example.invalid/x.git"):
+            done = self.git(self.repo, "hook", "run", "--to-stdin=%s" % update, "pre-push", "--", "origin", address,
+                            check=False)
+            self.refused(done, "could not read the push destination: git ls-remote exited", "push refused")
+            self.assertNotIn("fake-secret", done.stderr)
+            self.assertNotIn("x.git", done.stderr)
+
+    def test_a_push_address_that_looks_like_an_option_is_never_read_as_one(self):
+        update = self.root / "update"
+        update.write_text("refs/heads/main %s refs/heads/main %s\n" % (self.head(), "0" * 40))
+        ran = self.root / "ran"
+        done = self.git(self.repo, "hook", "run", "--to-stdin=%s" % update, "pre-push", "--", "origin",
+                        "--upload-pack=touch %s" % ran, check=False)
+        self.assertFalse(ran.exists())
+        self.refused(done, "could not read the push destination", "push refused")
+
+    def test_a_push_address_that_a_url_rule_would_rewrite_again_is_read_as_given(self):
+        first, second = self.root / "first.git", self.root / "second.git"
+        for bare in (first, second):
+            self.git(self.root, "init", "-q", "--bare", "-b", "main", str(bare))
+        self.git(self.repo, "config", "url.%s.insteadOf" % first, str(self.remote))
+        self.git(self.repo, "config", "url.%s.insteadOf" % second, str(first))
+        done = self.push()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git(first, "for-each-ref", "--format=%(refname)").stdout, "refs/heads/main\n")
+        self.assertEqual(self.git(second, "for-each-ref").stdout, "")
+
+    def test_fetching_from_a_mirror_and_pushing_upstream_reads_the_upstream(self):
+        mirror, upstream = self.root / "mirror" / "x.git", self.root / "upstream" / "x.git"
+        for bare in (mirror, upstream):
+            self.git(self.root, "init", "-q", "--bare", "-b", "main", str(bare))
+        self.assertEqual(self.push(str(upstream), hooks=False).returncode, 0)
+        self.commit_in(mirror, "main")
+        self.git(self.repo, "remote", "set-url", "origin", str(mirror))
+        self.git(self.repo, "config", "url.%s/.insteadOf" % mirror.parent, "%s/" % upstream.parent)
+        self.git(self.repo, "config", "url.%s/.pushInsteadOf" % upstream.parent, "%s/" % mirror.parent)
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        done = self.push(ref="side")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git(upstream, "for-each-ref", "--format=%(refname)", "refs/heads/side").stdout,
+                         "refs/heads/side\n")
+
+    def test_a_destination_default_branch_this_clone_lacks_asks_for_a_fetch_first(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        moved = self.commit_in(self.remote, "main")
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        self.refused(self.push(ref="side"), "default branch refs/heads/main is at %s" % moved[:12], "fetch first")
+        self.assertEqual(self.git(self.remote, "for-each-ref", "refs/heads/side").stdout, "")
+
+    def test_a_refusal_names_the_push_address_without_any_credential(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        mirror = self.root / "mirror.git"
+        self.git(self.root, "init", "-q", "--bare", "-b", "main", str(mirror))
+        self.git(self.repo, "remote", "set-url", "--push", "origin", str(mirror))
+        self.commit_in(mirror, "main")
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.refused(self.push(ref="side"), "fetch from the push destination first")
+        update = self.root / "update"
+        update.write_text("refs/heads/side %s refs/heads/side %s\n" % (self.head(), "0" * 40))
+        cases = (
+            ("https://TOKEN@example.invalid/x.git", "https://example.invalid"),
+            ("https://u:fake-secret@example.invalid/x.git", "https://example.invalid"),
+            ("https://example.invalid/x.git?token=fake-secret#fake-secret", "https://example.invalid"),
+            ("ssh://git@example.invalid/x.git", "ssh://example.invalid"),
+            ("git@example.invalid:x.git", "the push destination"))
+        for address, shown in cases:
+            self.git(self.repo, "config", "url.%s.insteadOf" % mirror, address)
+            done = self.git(self.repo, "hook", "run", "--to-stdin=%s" % update, "pre-push", "--", "origin", address,
+                            check=False)
+            self.refused(done, "%s cannot be confirmed" % shown)
+            for hidden in ("TOKEN", "fake-secret", "x.git"):
+                self.assertNotIn(hidden, done.stderr)
+
+    def test_an_existing_branch_whose_remote_commit_has_the_allow_file_needs_no_default_branch(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.assertEqual(self.push(hooks=False, ref="side").returncode, 0)
+        self.commit_in(self.remote, "main")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        done = self.push(ref="side")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_repository_with_no_allow_file_pushes_without_asking_the_destination(self):
+        self.git(self.repo, "checkout", "-q", "--orphan", "plain")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        self.git(self.repo, "branch", "-q", "-D", "main")
+        self.commit_in(self.remote, "main")
+        self.commit_in(self.remote, "stale")
+        update = self.root / "update"
+        update.write_text("refs/heads/plain %s refs/heads/plain %s\n" % (self.head(), "0" * 40))
+        done = self.git(self.repo, "hook", "run", "--to-stdin=%s" % update, "pre-push", "--", "origin",
+                        str(self.root / "gone.git"), check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = self.git(self.repo, "push", "-q", "origin", ":stale", "plain", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_deleting_a_branch_this_clone_lacks_while_pushing_a_new_one_passes(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.commit_in(self.remote, "stale")
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        done = self.git(self.repo, "push", "-q", "origin", ":stale", "side", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.git(self.remote, "for-each-ref", "--format=%(refname)").stdout,
+                         "refs/heads/main\nrefs/heads/side\n")
+
+    def test_a_finding_that_a_line_the_destination_has_accepts_passes_without_asking(self):
+        self.write("contact.cfg", "steady\n")
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: allow the contact", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact").returncode, 0)
+        done = self.push()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("New lines", done.stderr)
+        self.assertNotIn("contact.cfg:1", done.stderr)
+
+    def test_a_branch_without_the_allow_file_is_checked_when_pushed_by_address_or_to_another_remote(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "remote", "add", "second", str(self.remote))
+        self.git(self.repo, "checkout", "-q", "--orphan", "old")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        for remote in (str(self.remote), "second"):
+            self.refused(self.push(remote, ref="old"), "setup.cfg:1: home path", "Git cancelled the push")
+
+    def test_a_branch_without_the_allow_file_pushed_to_an_empty_destination_is_scanned(self):
+        empty = self.root / "empty.git"
+        self.git(self.root, "init", "-q", "--bare", "-b", "main", str(empty))
+        self.git(self.repo, "checkout", "-q", "--orphan", "old")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        self.refused(self.push(str(empty), ref="old"), "setup.cfg:1: home path", "Git cancelled the push")
+        self.assertEqual(self.git(empty, "for-each-ref").stdout, "")
+
+    def test_a_repository_whose_history_once_held_the_allow_file_is_checked(self):
+        self.git(self.repo, "rm", "-q", ".privacy-allow")
+        self.assertEqual(self.commit("chore: stop checking", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        self.refused(self.push(), "setup.cfg:1: home path", "Git cancelled the push")
+
+    def test_a_merge_that_kept_a_tree_without_the_allow_file_from_its_side_parent_still_counts(self):
+        self.git(self.repo, "checkout", "-q", "--orphan", "base")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool", hooks=False).returncode, 0)
+        self.git(self.repo, "merge", "-q", "--no-commit", "--allow-unrelated-histories", "-s", "ours", "main")
+        self.assertEqual(self.commit("merge main", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False, ref="base").returncode, 0)
+        self.git(self.repo, "branch", "-q", "-D", "main")
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        self.refused(self.push(ref="base"), "setup.cfg:1: home path", "Git cancelled the push")
+
+    def test_a_commit_two_refs_share_is_judged_under_each_baseline_in_either_order(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "-b", "allowing")
+        self.write("contact.cfg", "steady\n")
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: allow the contact", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False, ref="allowing").returncode, 0)
+        allowing = self.head()
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact", hooks=False).returncode, 0)
+        shared = self.head()
+        self.write(".privacy-allow", "# public values\n")
+        self.assertEqual(self.commit("chore: drop the line", hooks=False).returncode, 0)
+        lines = ["refs/heads/allowing %s refs/heads/allowing %s" % (shared, allowing),
+                 "refs/heads/strict %s refs/heads/strict %s" % (self.head(), "0" * 40)]
+        update = self.root / "update"
+        for order in (lines, lines[::-1]):
+            update.write_text("\n".join(order) + "\n")
+            done = self.git(self.repo, "hook", "run", "--to-stdin=%s" % update, "pre-push", "--", "origin",
+                            str(self.remote), check=False)
+            self.refused(done, "%s contact.cfg:1: email: %s" % (shared[:12], EMAIL))
+
+    def test_an_invalid_allow_line_a_push_adds_and_removes_is_refused_not_listed(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.write(".privacy-allow", "# public values\nOttoline Varga\n")
+        self.assertEqual(self.commit("chore: add a line", hooks=False).returncode, 0)
+        self.write(".privacy-allow", "# public values\n")
+        self.assertEqual(self.commit("chore: drop the line", hooks=False).returncode, 0)
+        done = self.push()
+        self.refused(done, "line 2 of .privacy-allow names Ottoline", "push refused")
+        self.assertNotIn("New lines", done.stderr)
+
+    def test_a_branch_with_an_old_style_allow_file_pushes_once_main_is_merged_in(self):
+        self.write(".privacy-allow", "# public values\nOttoline Varga\n")
+        self.assertEqual(self.commit("chore: the old allow file", hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool", hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "main")
+        self.write(".privacy-allow", "# public values\n")
+        self.assertEqual(self.commit("chore: the new allow file", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "side")
+        self.git(self.repo, "merge", "-q", "--no-edit", "main")
+        done = self.push(ref="side")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_branch_with_no_allow_file_is_checked_against_the_remote_one(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "remote", "set-head", "origin", "main")  # a clone has it; git init does not
+        self.git(self.repo, "checkout", "-q", "--orphan", "old")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.refused(self.commit("docs: add setup"), "setup.cfg:1: home path", "Git cancelled the commit")
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        done = self.git(self.repo, "push", "-q", "origin", "old", check=False)
+        self.refused(done, "setup.cfg:1: home path", "Git cancelled the push")
+        self.assertEqual(self.git(self.remote, "for-each-ref", "--format=%(refname)").stdout, "refs/heads/main\n")
+
+    def test_an_existing_branch_with_no_allow_file_is_checked_against_the_remote_default_branch(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "--orphan", "old")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False, ref="old").returncode, 0)
+        self.write("setup.cfg", "copy it from %s\n" % HOME_PATH)
+        self.assertEqual(self.commit("docs: add setup", hooks=False).returncode, 0)
+        self.refused(self.push(ref="old"), "setup.cfg:1: home path", "Git cancelled the push")
+
+    def test_a_renamed_file_is_checked_whole_at_its_new_path(self):
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact").returncode, 0)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "--orphan", "side")
+        self.git(self.repo, "rm", "-q", "-r", "--cached", ".")
+        (self.repo / ".privacy-allow").unlink()
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact").returncode, 0)
+        self.git(self.repo, "mv", "contact.cfg", "notes.cfg")
+        self.refused(self.commit("docs: move the contact"), "notes.cfg:1: email: " + EMAIL)
+        self.assertEqual(self.commit("docs: move the contact", hooks=False).returncode, 0)
+        self.refused(self.push(ref="side"), "notes.cfg:1: email: " + EMAIL, "Git cancelled the push")
+
+    def test_a_new_branch_is_judged_by_the_remote_main_when_the_clone_has_no_remote_head(self):
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact", hooks=False).returncode, 0)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.git(self.repo, "checkout", "-q", "-b", "side")
+        self.write("tool.py", "print('steady')\n")
+        self.assertEqual(self.commit("feat: add the tool").returncode, 0)
+        done = self.git(self.repo, "push", "-q", "origin", "side", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("New lines in .privacy-allow", done.stderr)
+
+    def test_a_push_that_adds_an_allow_line_lists_it_and_asks_first(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        start = self.head()
+        self.write("contact.cfg", "mail %s\n" % EMAIL)
+        self.write(".privacy-allow", "# public values\ncontact.cfg %s\n" % EMAIL)
+        self.assertEqual(self.commit("docs: add the contact", hooks=False).returncode, 0)
+        done = self.push()
+        self.refused(done, "New lines in .privacy-allow:\n  contact.cfg " + EMAIL, "contact.cfg:1: email: " + EMAIL,
+                     "No terminal to confirm on; push refused.")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main").stdout.strip(), start)
+
+    def test_an_allow_line_one_pushed_commit_adds_and_a_later_one_removes_is_listed_too(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        start = self.head()
+        self.write("tool.py", "print('steady')\n")
+        self.write(".privacy-allow", "# public values\ntool.py Ottoline Varga\n")
+        self.assertEqual(self.commit("feat: add the tool", hooks=False).returncode, 0)
+        self.write(".privacy-allow", "# public values\n")
+        self.assertEqual(self.commit("chore: drop the line", hooks=False).returncode, 0)
+        self.refused(self.push(), "New lines in .privacy-allow:\n  tool.py Ottoline Varga",
+                     "No terminal to confirm on; push refused.")
+        self.assertEqual(self.git(self.remote, "rev-parse", "main").stdout.strip(), start)
+
+    def test_a_ref_that_does_not_point_to_a_commit_is_refused_by_name(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.refused(self.push(ref="HEAD^{tree}:refs/tags/snapshot"), "refs/tags/snapshot does not point to a commit")
+        self.assertEqual(self.git(self.remote, "tag").stdout, "")
 
     def test_a_clean_push_passes(self):
         self.write("tool.py", "print('steady')\n")

@@ -83,7 +83,11 @@ terminal.
 pre-commit and commit-msg run privacy_check.py on the staged change and the
 commit message, and pre-push runs it on every pushed commit. It runs only
 where the repository has a `.privacy-allow` file at its top, and refuses a
-commit or push that removes that file. Removing it is the owner's decision,
+commit or push that removes that file. A branch without the file is checked
+against the one on origin's default branch at commit, and at push, when a
+local or remote-tracking branch has the file or a pushed branch's history
+held it, against the destination's, or an empty one where the destination
+has none. Removing it is the owner's decision,
 made with `--no-verify`, which also skips the other pre-commit, commit-msg
 and pre-push checks for that commit and push. It prints each
 private detail it finds with a placeholder to use, and Git cancels; it changes
@@ -93,7 +97,14 @@ the main checkout whose names the tracked files do not already hold, and
 `~/.config/agent-alignment/privacy-names`, one name a
 line, when it exists. Every new binary, images included, waits for its blob
 id in `.privacy-allow` after someone has looked at it.
-A value that is public anyway goes on its own line in `.privacy-allow`. It
+A value that is public anyway goes in `.privacy-allow` as a line
+`<path> <value>`, which accepts it in that one file; a line that does not
+start with a file is refused. pre-push judges a push by the `.privacy-allow`
+the remote already has, and lists any lines the push adds to it, with the
+findings only they accept, and asks for a y. A first push to a remote this
+clone never fetched, such as a new mirror, checks every commit, and refuses a
+value in a file since moved or deleted, because each line names a file at the
+tip. It
 does not see an annotated tag's message, or anything pushed from a clone
 without these hooks or by cloud_push.sh.
 
@@ -118,8 +129,8 @@ Install the hooks with the files they import beside them:
 )
 ```
 
-The scripts assume the default branch is origin/HEAD and fall back to
-origin/main.
+The commit check takes the default branch from origin/HEAD, else origin/main;
+the push check asks the push address for its default branch.
 
 ## Managed layer
 
