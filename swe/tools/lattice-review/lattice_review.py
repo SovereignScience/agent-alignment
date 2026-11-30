@@ -21,6 +21,7 @@ cookie, and every request without that cookie is refused.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import difflib
 import hashlib
@@ -244,11 +245,31 @@ def load_tasks(board):
     return [json.loads(p.read_text()) for p in (Path(board) / ".lattice" / "tasks").glob("*.json")]
 
 
+class Busy(Exception):
+    """Another write or Plannotator start on the task is still running."""
+
+
 def find_task(board, short_id):
     for task in load_tasks(board):
         if task.get("short_id") == short_id or task.get("id") == short_id:
             return task
     return None
+
+
+class TaskGone(Exception):
+    """The task is not on the board, or, when it has a cause, its record could
+    not be read."""
+
+
+def task_now(board, short_id):
+    """The task as the board has it now, for a request that must answer."""
+    try:
+        task = find_task(board, short_id)
+    except (OSError, ValueError) as exc:
+        raise TaskGone(short_id) from exc
+    if not task:
+        raise TaskGone(short_id)
+    return task
 
 
 def task_comments(lattice, board, short_id):
@@ -1049,6 +1070,15 @@ def session_url(log_text):
     return match.group(1) if match else None
 
 
+def session_link(job):
+    """(the session URL the job's log holds, or None; why the log could not be
+    read, or None)."""
+    try:
+        return (session_url(job.err_path.read_text(errors="replace")) if job.err_path.is_file() else None), None
+    except OSError as exc:
+        return None, "the session log %s could not be read: %s" % (job.err_path, exc)
+
+
 def with_hook(index_html):
     """The dashboard page with the hook that makes it render the review section."""
     return index_html.replace(b"</head>", HOOK.encode() + b"</head>", 1)
@@ -1082,8 +1112,7 @@ def written(args):
     """What a finished board write did, in the owner's words."""
     if args[0] == "status":
         return {"done": "Marked done.", "in_progress": "Moved to in progress."}.get(args[2], "Status changed.")
-    return {"react": "Thread resolved.", "unreact": "Thread reopened.", "comment": "Reply posted."}.get(
-        args[0], args[0] + " " + " ".join(args[1:3]))
+    return {"react": "Thread resolved.", "unreact": "Thread reopened.", "comment": "Reply posted."}[args[0]]
 
 
 class Job:
@@ -1127,6 +1156,24 @@ class Context:
         self.code = shutil.which("code")
         self.lattice = shutil.which("lattice")
         self.lock = threading.Lock()
+        self.turns = {}
+        self.notice_since = {}
+
+    @contextlib.contextmanager
+    def turn(self, sid):
+        """One write, Plannotator start or page render of a task at a time, keyed by
+        its short ID. The dashboard can rebuild the section's frame while a form is
+        being sent; the new frame's page then waits for that write and shows its
+        result. After 30 seconds, far longer than a write or a start takes, it
+        raises Busy and nothing runs, so a hung write can neither hang nor race."""
+        with self.lock:
+            lock = self.turns.setdefault(sid, threading.Lock())
+        if not lock.acquire(timeout=30):
+            raise Busy(sid)
+        try:
+            yield
+        finally:
+            lock.release()
 
     def lattice_cmd(self, *args):
         env = dict(os.environ, LATTICE_NO_UPDATE_CHECK="1", LATTICE_ROOT=str(self.board))
@@ -1258,25 +1305,20 @@ class Context:
             name = "%s-%s-%d" % (key, stamp, self.runs)
             job = Job(key, what, self.state / (name + ".review.md"), self.state / (name + ".log"))
             self.jobs[key] = job
-        out = open(job.out_path, "w")
-        err = open(job.err_path, "w")
         try:
-            job.proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=out, stderr=err,
-                                        stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL)
+            with open(job.out_path, "w") as out, open(job.err_path, "w") as err:
+                job.proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=out, stderr=err,
+                                            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL)
             if stdin is not None:
                 job.proc.stdin.write(stdin)
                 job.proc.stdin.close()
         except OSError as exc:
             job.error = str(exc)
             job.done = True
-            out.close()
-            err.close()
             return job
 
         def finish():
             job.rc = job.proc.wait()
-            out.close()
-            err.close()
             decision, message = parse_review(job.out_path.read_text(errors="replace"))
             job.decision = "dismissed" if job.closed else decision
             if job.closed:
@@ -1359,48 +1401,12 @@ class Context:
         return posted
 
     def answer_flag(self, sid, form):
-        """The owner's answer to the task's needs_human flag, quoting the flag
-        on one line as his page showed it. With clear=1 it also clears the
-        flag with his words as the note, but only while it is still that flag:
-        one set or changed after the page loaded stays set, and a flag asking
-        to approve a plan not approved yet clears only by Approve in
-        Plannotator. The browser sends the flag's line breaks as CRLF."""
-        if not self.post_reply(sid, None, form.get("body", ""), "On the flag \"%s\":\n" % " ".join(form.get("flag", "").splitlines())):
-            return
-        said = "Answer posted."
-        if form.get("clear") == "1":
-            comments = self.comments(sid)
-            task = find_task(self.board, sid)
-            flag = task.get("needs_human") or {}
-            answered = (form.get("flag", "").replace("\r\n", "\n"), form.get("since"))
-            plan_state = self.plan_state(task, comments)
-            if waits_for_plan_approval(task) and plan_state != "approved":
-                said += " A plan approval flag is cleared only by Approve in Plannotator: review the plan, so it was not cleared."
-            elif (flag.get("reason"), flag.get("since")) != answered:
-                said += " The flag changed after this page loaded, so it was not cleared."
-            elif not self.board_write(sid, "needs-human", sid, "--clear", "--note", form["body"].strip()):
-                self.notices[sid] = ("err", "Answer posted, but the flag was not cleared: " + self.notices[sid][1])
-                return
-            else:
-                # Lattice has no conditional clear, so the flag removed is read
-                # from the events: the last one set before the server's latest
-                # clear. A different one set no earlier than the answered flag
-                # replaced it during the clear.
-                removed = current = None
-                for ev in map(json.loads, self.events(task["id"])):
-                    if ev["type"] == "needs_human_flagged":
-                        current = ev
-                    elif ev["type"] == "needs_human_cleared":
-                        removed, current = (current if ev.get("actor") == self.actor else removed), None
-                if not removed or removed["ts"] < answered[1] or (removed["data"]["reason"], removed["ts"]) == answered:
-                    said = "Answer posted and the flag cleared."
-                elif self.board_write(sid, "needs-human", sid, removed["data"]["reason"]):
-                    said += " The flag was replaced as it was being cleared, so the new flag \"%s\" was set again." % removed["data"]["reason"]
-                else:
-                    self.notices[sid] = ("err", "Answer posted, but the flag was replaced as it was being cleared and setting \"%s\" again failed: %s"
-                                         % (removed["data"]["reason"], self.notices[sid][1]))
-                    return
-        self.notices[sid] = ("ok", said + " Nothing notifies the agent: send its session the task ID %s." % sid)
+        """The owner's answer to the task's needs_human flag as a comment,
+        quoting the flag on one line as his page showed it. It never clears
+        the flag: Lattice has no conditional clear, so a flag replaced after
+        the page loaded could be removed."""
+        if self.post_reply(sid, None, form.get("body", ""), "On the flag \"%s\":\n" % " ".join(form.get("flag", "").splitlines())):
+            self.notices[sid] = ("ok", "Answer posted. Nothing notifies the agent: send its session the task ID %s." % sid)
 
     def close_session(self, key):
         """End an abandoned Plannotator session; nothing is recorded."""
@@ -1497,12 +1503,15 @@ def e(value):
 
 # While a Plannotator session runs the section reloads to show its result, but
 # never while a reply is being typed or holds text. A form is sent once, after
-# its question if it has one. The result of an action is scrolled into view.
+# its question if it has one, and stays locked, its button reading Sending...,
+# until the result page loads; a sent page restored by Back reloads. The result
+# of an action is scrolled into view.
 RELOAD = """<script>setInterval(function(){var a=document.activeElement,t=document.querySelectorAll("textarea");
-if(a&&a.tagName==="TEXTAREA")return;for(var i=0;i<t.length;i++)if(t[i].value.trim())return;location.reload()},5000)</script>"""
+if((a&&a.tagName==="TEXTAREA")||document.querySelector("form[data-sent]"))return;for(var i=0;i<t.length;i++)if(t[i].value.trim())return;location.reload()},5000)</script>"""
 FORMS = """<script>document.addEventListener("submit",function(ev){var f=ev.target,q=f.getAttribute("data-confirm");
 if(f.dataset.sent||(q&&!confirm(q))){ev.preventDefault();ev.stopPropagation();return}
-f.dataset.sent="1";setTimeout(function(){delete f.dataset.sent},4000)},true);
+f.dataset.sent="1";if(ev.submitter)ev.submitter.textContent="Sending..."},true);
+addEventListener("pageshow",function(ev){if(ev.persisted&&document.querySelector("form[data-sent]"))location.reload()});
 addEventListener("load",function(){var n=document.getElementById("notice");
 if(n)setTimeout(function(){n.scrollIntoView({block:"center"})},300)})</script>"""
 
@@ -1510,6 +1519,12 @@ if(n)setTimeout(function(){n.scrollIntoView({block:"center"})},300)})</script>""
 def page(title, body, refresh=False):
     return ("<!doctype html><html><head><meta charset='utf-8'><title>" + e(title) + "</title>" + INHERIT
             + "<style>" + STYLE + "</style></head><body>" + body + FORMS + (RELOAD if refresh else "") + "</body></html>").encode()
+
+
+def busy(sid, outcome):
+    """The page for a request that waited 30 seconds for another change on the task."""
+    return problem("%s is busy" % sid, "Another change or Plannotator start on %s has run for over 30 seconds, %s." % (sid, outcome),
+                   "Wait a moment, then reload and try again.")
 
 
 def problem(title, what, todo, detail="", home=False):
@@ -1523,17 +1538,18 @@ def problem(title, what, todo, detail="", home=False):
     return page(title, body + "</div>")
 
 
-def button(ctx, action, label, fields=None, primary=False, tab=False, small=False, confirm=None):
+def button(ctx, action, label, fields=None, primary=False, tab=False, small=False, confirm=None, disabled=False):
     """A one-button form. tab=True submits into a new tab of the same browser
     and reloads this page shortly after, so the section shows the new state.
-    confirm is a question the owner answers before the form is sent."""
+    confirm is a question the owner answers before the form is sent. disabled
+    greys the button out, as for Plannotator's buttons while its session runs."""
     hidden = "".join("<input type='hidden' name='%s' value='%s'>" % (e(k), e(v)) for k, v in (fields or {}).items())
     cls = " class='%s'" % " ".join(c for c, on in (("primary", primary), ("small", small)) if on) if primary or small else ""
     target = " target='_blank' onsubmit=\"setTimeout(function(){location.reload()},1500)\"" if tab else ""
     if confirm:
         target += " data-confirm='%s'" % e(confirm)
-    return ("<form method='post' action='%s'%s><input type='hidden' name='token' value='%s'>%s<button%s>%s</button></form>"
-            % (e(action), target, ctx.token, hidden, cls, e(label)))
+    return ("<form method='post' action='%s'%s><input type='hidden' name='token' value='%s'>%s<button%s%s>%s</button></form>"
+            % (e(action), target, ctx.token, hidden, cls, " disabled" if disabled else "", e(label)))
 
 
 def reply_form(ctx, action, parent, draft=""):
@@ -1769,16 +1785,20 @@ def tool_notes(ctx):
 
 
 def notice(ctx, key):
-    kind, text = ctx.notices.pop(key, (None, None))
-    return "<p class='%s' id='notice' role='status'>%s</p>" % (kind, e(text)) if kind else ""
+    """The last action's result, on every render for a minute after the action, so
+    a frame the dashboard rebuilt while it ran shows it too; the next action on
+    the task replaces it."""
+    kind, text = ctx.notices.get(key, (None, None))
+    if not kind or time.monotonic() - ctx.notice_since.get(key, 0) > 60:
+        return ""
+    return "<p class='%s' id='notice' role='status'>%s</p>" % (kind, e(text))
 
 
 def open_request(ctx, task, plan_state):
     """The agent's open Need: flag, whatever the task's status, so a question
     is never below the fold or behind a hover, with the criteria IDs and a box
-    to answer it. A flag asking to approve a plan not approved yet gets
-    Comment only: Approve in Plannotator clears it, so an approval is always
-    a recorded plan review."""
+    to comment on it. A plan waiting for approval points to Plannotator, whose
+    Approve clears the flag, so an approval is always a recorded plan review."""
     flag = task.get("needs_human") or {}
     if not flag.get("reason"):
         return ""
@@ -1789,13 +1809,11 @@ def open_request(ctx, task, plan_state):
     if criteria:
         out.append("<p class='muted'>Criteria: %s. To comment on one, start a line with its ID: <code>%s: ...</code></p>"
                    % (e(", ".join(criteria)), e(criteria[0])))
-    plan = waits_for_plan_approval(task) and plan_state != "approved"
     out.append("<form method='post' action='%s' class='reply'><input type='hidden' name='token' value='%s'>"
-               "<input type='hidden' name='flag' value='%s'><input type='hidden' name='since' value='%s'>"
-               "<textarea name='body' placeholder='Your answer'>%s</textarea><button>Comment</button>%s</form>"
-               % (e(REVIEW_PATH + "/t/" + sid + "/answer"), ctx.token, e(flag["reason"]), e(flag.get("since")),
-                  e(ctx.drafts.get((sid, None), "")), "" if plan else "<button name='clear' value='1'>Answer and clear</button>"))
-    if plan and plan_state:
+               "<input type='hidden' name='flag' value='%s'>"
+               "<textarea name='body' placeholder='Your answer'>%s</textarea><button>Comment</button></form>"
+               % (e(REVIEW_PATH + "/t/" + sid + "/answer"), ctx.token, e(flag["reason"]), e(ctx.drafts.get((sid, None), ""))))
+    if plan_state and plan_state != "approved" and waits_for_plan_approval(task):
         out.append("<p>To approve the plan, use Plannotator: review the plan. Approve there clears this flag.</p>")
     return "".join(out) + "</div>"
 
@@ -1884,14 +1902,14 @@ def render_review(ctx, task):
     block = completion_block(ctx.repo, task, ctx.main, comments) if rng["mode"] != "none" else None
     job = ctx.jobs.get(sid)
     running = bool(job and not job.done)
-    said, at = notice(ctx, sid), ctx.notice_at.pop(sid, None)
+    said, at = notice(ctx, sid), ctx.notice_at.get(sid)
     notes = {at: said} if at in {t["root"].get("id") for t in threads} else {}
 
     plan_part = ["<p>Plan: <b>%s</b></p>" % e(plan_state or "none yet")]
     plan_buttons = []
     if plan_state and ctx.plannotator:
         waiting = plan_state != "approved" and waits_for_plan_approval(task)
-        plan_buttons.append(button(ctx, act + "plan", "Plannotator: review the plan", tab=True, primary=waiting))
+        plan_buttons.append(button(ctx, act + "plan", "Plannotator: review the plan", tab=True, primary=waiting, disabled=running))
     if ctx.code:
         plan_buttons.append(button(ctx, act + "openplan", "Open the plan in VS Code" if plan_state else "Write the plan in VS Code"))
     if plan_buttons:
@@ -1911,13 +1929,15 @@ def render_review(ctx, task):
     actions = []
     if ctx.plannotator:
         if rng["base_sha"]:
-            actions.append(button(ctx, act + "plannotator", "Plannotator: the whole range", {"base": rng["base"], "head": rng["head"]}, primary=True, tab=True))
+            actions.append(button(ctx, act + "plannotator", "Plannotator: the whole range", {"base": rng["base"], "head": rng["head"]}, primary=True, tab=True, disabled=running))
     if actions:
         code.append("<p>" + " ".join(actions) + "</p>")
     if job:
         state = "Plannotator running since " + time.strftime("%H:%M:%S", time.localtime(job.started)) if running else "Plannotator finished"
         session = ["<p>%s (%s). Log <code>%s</code></p>" % (e(state), e(job.what), e(job.err_path))]
-        url = session_url(job.err_path.read_text()) if job.err_path.is_file() else None
+        url, unread = session_link(job)
+        if unread:
+            session.append("<p class='err'>%s</p>" % e(unread))
         if running:
             link = "<a href='%s' target='_blank' rel='noopener'>Open the session</a>. " % e(url) if url else ""
             session.append("<p>%sNotes stay in that session until you click Send Feedback or Approve; then they land on the task and show here. %s</p>"
@@ -1933,7 +1953,7 @@ def render_review(ctx, task):
         for c in rng["commits"]:
             code.append("<tr id='commit-%s'><td><code>%s</code></td><td>%s</td><td class='when'>%s</td><td>%s</td></tr>" % (
                 e(c["hash"][:12]), e(c["hash"][:12]), e(c["subject"]), e(c["date"]),
-                button(ctx, act + "plannotator", "Review this commit", {"base": c["hash"] + "^", "head": c["hash"]}, tab=True, small=True) if ctx.plannotator else ""))
+                button(ctx, act + "plannotator", "Review this commit", {"base": c["hash"] + "^", "head": c["hash"]}, tab=True, small=True, disabled=running) if ctx.plannotator else ""))
         code.append("</table>")
     if rng["base_sha"]:
         try:
@@ -2059,6 +2079,15 @@ def make_handler(ctx, base=None, static_dir=None):
             self.send_page(problem("Nothing at this address", "No task or page on this board matches it.",
                                    "Check the task ID, or start again from the board.", home=True), 404)
 
+        def gone(self, sid, exc):
+            if exc.__cause__ is None:
+                return self.not_found()
+            self.unreadable(sid, exc.__cause__)
+
+        def unreadable(self, sid, cause):
+            self.send_page(problem("%s could not be read" % sid, "The board's record of this task could not be read, so nothing was shown or changed.",
+                                   "Wait a moment, then reload.", detail=cause), 500)
+
         def do_GET(self):
             if not local_host(self.headers.get("Host")):
                 return self.forbidden("This address does not name this machine",
@@ -2066,8 +2095,11 @@ def make_handler(ctx, base=None, static_dir=None):
                                       "Open the link that board printed in the terminal.")
             parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
             if parts[:1] == ["t"] and len(parts) == 2:
-                task = find_task(ctx.board, parts[1])
-                return self.redirect("/#/task/" + urllib.parse.quote(task["id"])) if task else self.not_found()
+                try:
+                    task = task_now(ctx.board, parts[1])
+                except TaskGone as exc:
+                    return self.gone(parts[1], exc)
+                return self.redirect("/#/task/" + urllib.parse.quote(task["id"]))
             if parts[:1] != [REVIEW_PATH.strip("/")]:
                 # Lattice's dashboard also serves a page from the project's own
                 # folder (/stats-demo). A session can write that file and its
@@ -2079,18 +2111,27 @@ def make_handler(ctx, base=None, static_dir=None):
                     return super().do_GET()
                 except RuntimeError as exc:
                     return self.send_json(409, {"ok": False, "error": {"code": "GIT_READ_ERROR", "message": str(exc)}})
-            if parts[1:2] == ["t"] and len(parts) in (3, 4):
-                task = find_task(ctx.board, parts[2])
+            if parts[1:2] == ["t"] and (len(parts) == 3 or len(parts) == 4 and parts[3] == "history"):
+                sid = parts[2]
                 try:
-                    if task and len(parts) == 3:
-                        return self.send_page(render_review(ctx, task))
-                    if task and parts[3] == "history":
-                        entries = task_history(ctx, task)
-                        return self.send_page(page(task["short_id"] + " history", render_history(ctx, task["short_id"], entries)
-                                                   or "<p class='muted'>Nothing has happened on this task yet.</p>"))
+                    sid = task_now(ctx.board, sid)["short_id"]
+                    with ctx.turn(sid):
+                        task = task_now(ctx.board, sid)
+                        if len(parts) == 3:
+                            body = render_review(ctx, task)
+                        else:
+                            body = page(sid + " history", render_history(ctx, sid, task_history(ctx, task))
+                                        or "<p class='muted'>Nothing has happened on this task yet.</p>")
+                except Busy:
+                    return self.send_page(busy(sid, "so this page could not be shown"), 503)
+                except TaskGone as exc:
+                    return self.gone(sid, exc)
                 except RuntimeError as exc:
                     return self.send_page(problem("Git could not read this task's commits", "The review section stopped before showing anything.",
                                                   "Fix what the message names, then reload.", detail=exc), 409)
+                except (OSError, ValueError) as exc:
+                    return self.unreadable(sid, exc)
+                return self.send_page(body)
             if len(parts) == 1:
                 return self.redirect("/")
             self.not_found()
@@ -2148,15 +2189,19 @@ def make_handler(ctx, base=None, static_dir=None):
             if parts[:2] == ["api", "tasks"] and record.get("actor") in (None, "dashboard:web"):
                 record["actor"] = ctx.actor
             if parts[:2] == ["api", "tasks"] and parts[3:] == ["status"] and record.get("status") == "done":
-                task = find_task(ctx.board, parts[2])
-                if task:
-                    if resolve_range(ctx.repo, task, ctx.main)["mode"] != "none":
+                try:
+                    task = find_task(ctx.board, parts[2])
+                    block = None
+                    if task and resolve_range(ctx.repo, task, ctx.main)["mode"] != "none":
                         block = completion_block(ctx.repo, task, ctx.main, ctx.comments(task["short_id"]))
-                    else:
+                    elif task:
                         block = criteria_block(task, ctx.comments(task["short_id"]))
-                    if block:
-                        self.send_json(409, {"ok": False, "error": {"code": "REVIEW_REQUIRED", "message": "not completed: " + block}})
-                        return False
+                except (OSError, ValueError) as exc:
+                    self.send_json(500, {"ok": False, "error": {"code": "TASK_READ_ERROR", "message": "the task could not be read: %s" % exc}})
+                    return False
+                if block:
+                    self.send_json(409, {"ok": False, "error": {"code": "REVIEW_REQUIRED", "message": "not completed: " + block}})
+                    return False
             return True
 
         def review_post(self, parts, raw):
@@ -2167,47 +2212,58 @@ def make_handler(ctx, base=None, static_dir=None):
                                       "Reload the dashboard page, then try again.")
             if len(parts) != 4 or parts[1] != "t":
                 return self.not_found()
-            sid, action = parts[2], parts[3]
-            task = find_task(ctx.board, sid)
-            if not task:
-                return self.not_found()
             try:
-                if action == "plannotator":
-                    return self.open_session(sid, form)
-                if action == "plan":
-                    return self.to_session(sid, lambda: ctx.start_plan_review(task))
-                if action == "openplan":
-                    ctx.open_plan(task)
-                elif action == "close":
-                    ctx.close_session(sid)
-                elif action == "open":
-                    ctx.code_open(ctx.repo_path(form["path"]))
-                    ctx.notices[sid] = ("ok", "Opened %s in VS Code." % form["path"])
-                elif action == "filediff":
-                    ctx.code_diff(form["base"], form["head"], form["path"], form.get("old_path"), form.get("status", "M"))
-                    ctx.notices[sid] = ("ok", "Opened the diff of %s in VS Code." % form["path"])
-                elif action == "complete":
-                    block = completion_block(ctx.repo, task, ctx.main, ctx.comments(sid))
-                    if block:
-                        ctx.notices[sid] = ("err", "not completed: " + block)
-                    else:
-                        ctx.board_write(sid, "status", sid, "done", "--no-auto-review")
-                elif action == "reply":
-                    ctx.notice_at[sid] = form.get("parent")
-                    posted = True
-                    if form.get("body", "").strip() or form.get("resolve") != "1":
-                        posted = ctx.post_reply(sid, form["parent"], form.get("body", ""))
-                    if posted and form.get("resolve") == "1":
-                        ctx.board_write(sid, "react", sid, form["parent"], RESOLVED)
-                elif action == "answer":
-                    ctx.answer_flag(sid, form)
-                elif action in ("resolve", "reopen"):
-                    ctx.notice_at[sid] = form.get("comment")
-                    ctx.board_write(sid, "react" if action == "resolve" else "unreact", sid, form["comment"], RESOLVED)
-                elif action == "rework":
-                    ctx.board_write(sid, "status", sid, "in_progress", "--no-auto-review")
-            except (RuntimeError, OSError, KeyError) as exc:
-                ctx.notices[sid] = ("err", str(exc))
+                sid = task_now(ctx.board, parts[2])["short_id"]
+            except TaskGone as exc:
+                return self.gone(parts[2], exc)
+            action = parts[3]
+            if action == "plannotator":
+                return self.open_session(sid, form)
+            if action == "plan":
+                return self.to_session(sid, lambda: ctx.start_plan_review(task_now(ctx.board, sid)))
+            try:
+                with ctx.turn(sid):
+                    task = task_now(ctx.board, sid)
+                    ctx.notices.pop(sid, None)
+                    ctx.notice_at.pop(sid, None)
+                    try:
+                        if action == "openplan":
+                            ctx.open_plan(task)
+                        elif action == "close":
+                            ctx.close_session(sid)
+                        elif action == "open":
+                            ctx.code_open(ctx.repo_path(form["path"]))
+                            ctx.notices[sid] = ("ok", "Opened %s in VS Code." % form["path"])
+                        elif action == "filediff":
+                            ctx.code_diff(form["base"], form["head"], form["path"], form.get("old_path"), form.get("status", "M"))
+                            ctx.notices[sid] = ("ok", "Opened the diff of %s in VS Code." % form["path"])
+                        elif action == "complete":
+                            block = completion_block(ctx.repo, task, ctx.main, ctx.comments(sid))
+                            if block:
+                                ctx.notices[sid] = ("err", "not completed: " + block)
+                            else:
+                                ctx.board_write(sid, "status", sid, "done", "--no-auto-review")
+                        elif action == "reply":
+                            ctx.notice_at[sid] = form.get("parent")
+                            posted = True
+                            if form.get("body", "").strip() or form.get("resolve") != "1":
+                                posted = ctx.post_reply(sid, form["parent"], form.get("body", ""))
+                            if posted and form.get("resolve") == "1":
+                                ctx.board_write(sid, "react", sid, form["parent"], RESOLVED)
+                        elif action == "answer":
+                            ctx.answer_flag(sid, form)
+                        elif action in ("resolve", "reopen"):
+                            ctx.notice_at[sid] = form.get("comment")
+                            ctx.board_write(sid, "react" if action == "resolve" else "unreact", sid, form["comment"], RESOLVED)
+                        elif action == "rework":
+                            ctx.board_write(sid, "status", sid, "in_progress", "--no-auto-review")
+                    except (RuntimeError, OSError, KeyError) as exc:
+                        ctx.notices[sid] = ("err", str(exc))
+                    ctx.notice_since[sid] = time.monotonic()
+            except Busy:
+                return self.send_page(busy(sid, "so this change was not made"), 503)
+            except TaskGone as exc:
+                return self.gone(sid, exc)
             self.redirect(REVIEW_PATH + "/t/" + sid)
 
         def open_session(self, sid, form):
@@ -2218,25 +2274,31 @@ def make_handler(ctx, base=None, static_dir=None):
 
         def to_session(self, sid, start):
             """Start a Plannotator session and send this tab to it; the task page
-            reloads on its own. Runs in the browser the owner already uses."""
+            reloads on its own. Runs in the browser the owner already uses. The
+            start holds the task's turn until the job is registered, so the
+            reloaded page shows the session and greys its buttons."""
             try:
-                job = start()
-            except RuntimeError as exc:
+                with ctx.turn(sid):
+                    job = start()
+            except Busy:
+                return self.send_page(busy(sid, "so Plannotator was not started"), 503)
+            except TaskGone as exc:
+                return self.gone(sid, exc)
+            except (RuntimeError, OSError) as exc:
                 job = ctx.jobs.get(sid)
-                url = session_url(job.err_path.read_text()) if job and not job.done and job.err_path.is_file() else None
+                url = session_link(job)[0] if job and not job.done else None
                 if url:
                     return self.redirect(url)
                 return self.send_page(problem("Plannotator did not start", "No review session was opened for this task.",
                                               "Close this tab, fix what the message names and press the button again.", detail=exc))
             for _ in range(100):
-                if job.err_path.is_file():
-                    url = session_url(job.err_path.read_text())
-                    if url:
-                        return self.redirect(url)
-                if job.done:
+                url, why = session_link(job)
+                if url:
+                    return self.redirect(url)
+                if why or job.done:
                     break
                 time.sleep(0.2)
-            why = job.error or "Plannotator printed no session URL within 20 seconds; see %s" % job.err_path
+            why = why or job.error or "Plannotator printed no session URL within 20 seconds; see %s" % job.err_path
             self.send_page(problem("Plannotator did not start", "No review session was opened for this task.",
                                    "Close this tab, fix what the message names and press the button again.", detail=why))
 

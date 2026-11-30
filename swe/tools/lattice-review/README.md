@@ -89,14 +89,17 @@ any linked branch after the first one with commits.
 Answer the request in the box under it, which shows whatever the task's
 status, with the IDs of its open criteria. Comment posts your text as
 your comment, after a line that quotes the request, and leaves the
-request set; Answer and clear also clears it with your text as the note.
-An empty answer posts nothing. Name a criterion's ID (`AC-2`) to point
-at it; an answer records no evidence. When the request changed
-after the page loaded, Answer and clear posts the comment, leaves the
-newer request set and says so; one that replaced it while the clear ran
-is set again. A request to approve a plan not approved yet offers only
-Comment: Approve in Plannotator clears it. Nothing notifies the agent:
-send its session the task ID.
+request set. An empty answer posts nothing. Name a criterion's ID
+(`AC-2`) to point at it; an answer records no evidence. Approve in
+Plannotator clears a request to approve a plan; clear any other request
+by telling the agent, or in a terminal with
+`lattice needs-human <ID> --clear --note "<decision>" --actor human:<name>`.
+Nothing notifies the agent: send its session the task ID. A pressed
+button reads Sending... until its result shows; if the dashboard redraws
+the section meanwhile, the redrawn section waits for that result. A
+redraw that reaches the server first shows a posted comment at the
+dashboard's next refresh, and a failed change when you reload within a
+minute.
 
 ## How a task's work is found
 
@@ -130,9 +133,9 @@ ends at this checkout's HEAD and the file exists there.
 Plannotator is started with `--browser none`, so it never launches a
 browser of its own; the button opens the session as a new tab of the
 browser the board is in, whatever machine that browser runs on. One
-Plannotator session per task, plan and code together: any of its
-Plannotator buttons returns to the open session, and "Close session"
-ends an abandoned one (closing its
+Plannotator session per task, plan and code together: while it runs its
+Plannotator buttons are greyed out, "Open the session" returns to it,
+and "Close session" ends an abandoned one (closing its
 tab does not; the process waits for a decision until then). Sessions
 end with the server.
 
@@ -434,7 +437,7 @@ notes and plans handlers), written against Lattice 0.2.
 | `POST /review/t/<ID>/plan` | `plannotator annotate <plan file> --gate --json`; redirects to the session; the decision becomes a `plan-review` comment and threads |
 | `POST /review/t/<ID>/complete` | `lattice status <ID> done --no-auto-review` under the rule in What completes a task |
 | `POST /review/t/<ID>/reply` | `lattice comment <ID> --reply-to <thread> --file` with the owner's reply; with `resolve=1` also the `resolved` reaction, once the reply posted |
-| `POST /review/t/<ID>/answer` | `lattice comment <ID> --file` with the owner's answer to the flag; with `clear=1` also `lattice needs-human <ID> --clear --note` with the answer, while the flag is the one the page showed and does not ask to approve a plan not approved yet; a flag that replaced it during the clear is set again with `lattice needs-human <ID> <reason>` |
+| `POST /review/t/<ID>/answer` | `lattice comment <ID> --file` with the owner's answer to the flag (Comment); never clears the flag, whatever the form sends |
 | `POST /review/t/<ID>/resolve`, `/reopen` | `lattice react` or `unreact` with `resolved` on a thread |
 | `POST /review/t/<ID>/rework` | `lattice status <ID> in_progress --no-auto-review` |
 | `POST /api/tasks/<id>/status` | the dashboard's status change; `done` is refused with `REVIEW_REQUIRED` under the same rule |
