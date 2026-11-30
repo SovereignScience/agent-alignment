@@ -1,16 +1,12 @@
 # This file turns on the kit's privacy check (swe/.claude/scripts/privacy_check.py)
-# for this repository, and lists the values it accepts here, one exact value a
-# line. It is published with the code, so only values that are already public
-# belong here: an essay author's name, a public test address. Never a private
-# name, path or address, and never a credential; the check refuses a line with
-# a credential shape.
-Patrick Deegan
-noreply@anthropic.com
-cursoragent@cursor.com
-user@code.claude.com
-10.0.0.1
-192.168.1.10
-# The same values, each with the file that needs it; they replace the lines with no file when the new check lands.
+# for this repository, and lists the values it accepts here. A line
+# "<path> <value>" accepts one exact value in one file, named by its exact path
+# from the top of the repository; the check refuses a line that does not start
+# with a file. It is published with the code, so only values that are already
+# public belong here: an essay author's name, a public test address. Never a
+# private name, path or address, and never a credential; the check refuses a
+# line with a credential shape. A push that adds a line here lists it and asks
+# for a y. A path with a space in it cannot be listed.
 LICENSE Patrick Deegan
 README.md Patrick Deegan
 docs/ADR-0001-dual-track.md Patrick Deegan
@@ -31,4 +27,3 @@ swe/scripts/test_local_browser.py 192.168.1.10
 1aabee1f92d4058bf8444f1b31bed0655d34d4a8
 # swe/tools/lattice-review/lattice-review-links-0.1.0.vsix, the kit's own editor extension, in old commits only
 1a2bbfd274a432cad5bede5180efa867602c9739
-1277671+pdeegan@users.noreply.github.com
