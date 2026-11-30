@@ -1113,6 +1113,14 @@ class SectionTests(RepoFixture):
         self.assertEqual(status, 409)
         self.assertIn("no evidence is recorded yet for AC-1", json.loads(body)["error"]["message"])
 
+    def test_done_through_the_dashboard_says_so_when_the_task_cannot_be_read(self):
+        done = json.dumps({"status": "done", "actor": "dashboard:web"}).encode()
+        with mock.patch.object(lr, "find_task", side_effect=FileNotFoundError(2, "No such file or directory")):
+            status, body, _ = call(self.base + "/api/tasks/task_AB2/status", done, origin(self.base))
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (500, "TASK_READ_ERROR"))
+        self.assertIn("No such file or directory", json.loads(body)["error"]["message"])
+        self.assertEqual(StubDashboard.received, [])
+
     def test_merged_history_that_earlier_approvals_cover_offers_mark_done(self):
         c2 = commit(self.repo, "c2", "fix: more c\n\nTask: AB-2")
         self.reviews["AB-2"] = [
@@ -1177,11 +1185,15 @@ class SectionTests(RepoFixture):
         self.assertIn("href='http://localhost:4242'", section)
         self.assertIn(">Close session</button>", section)
         self.assertIn("target='_blank'", section)
+        self.assertIn("<button class='primary' disabled>Plannotator: the whole range</button>", section)
+        self.assertIn("<button class='small' disabled>Review this commit</button>", section)
         self.assertEqual(call(self.base + "/review/t/AB-2/close", form(self.ctx))[0], 303)
         wait_for(self.ctx.jobs["AB-2"])
         section = call(self.base + "/review/t/AB-2")[1]
         self.assertIn("closed without a review", section)
         self.assertNotIn("Close session", section)
+        self.assertIn("<button class='primary'>Plannotator: the whole range</button>", section)
+        self.assertNotIn(" disabled>", section)
         self.ctx.plannotator = "/nonexistent/plannotator"
         status, body, _ = call(self.base + "/review/t/AB-2/plannotator", form(self.ctx, base=self.c + "^", head=self.c))
         self.assertEqual(status, 200)
@@ -1273,7 +1285,7 @@ class SectionTests(RepoFixture):
                                  "body": self.approved(self.b, self.c)}]
         page = call(self.base + "/review/t/AB-2")[1]
         self.assertIn("Open request from agent:x:</b> Need: run the checks on your machine", page)
-        self.assertIn(">Answer and clear</button>", page)
+        self.assertIn(">Comment</button>", page)
         self.assertIn("data-confirm='Mark AB-2 done? Done is final. The open request is: Need: run the checks on your machine'", page)
         self.assertLess(page.index("Open request"), page.index("Mark done"))
         self.assertNotIn("Open request", call(self.base + "/review/t/AB-1")[1])
@@ -1288,58 +1300,152 @@ class SectionTests(RepoFixture):
             self.edit_task("task_AB2", status=status)
             page = call(self.base + "/review/t/AB-2")[1]
             for part in ("Open request from agent:x, 2026-11-09T23:48:01Z:</b> Need: which provider?", "Criteria: AC-1, AC-3.",
-                         "action='/review/t/AB-2/answer'", "name='flag' value='Need: which provider?'",
-                         "name='since' value='2026-11-09T23:48:01Z'", ">Comment</button>", ">Answer and clear</button>"):
+                         "action='/review/t/AB-2/answer'", "name='flag' value='Need: which provider?'", ">Comment</button>"):
                 self.assertIn(part, page, status)
+            self.assertNotIn("name='clear'", page, status)
             self.assertLess(page.index("Open request"), page.index("<h4>Plan</h4>"), status)
         page = call(self.base + "/review/t/AB-1")[1]
-        for part in ("Open request", "Criteria:", "/answer'", ">Comment</button>", "Answer and clear"):
+        for part in ("Open request", "Criteria:", "/answer'", ">Comment</button>"):
             self.assertNotIn(part, page)
 
-    def test_comment_and_answer_and_clear_post_the_owners_words(self):
+    def test_comment_posts_the_owners_words(self):
         self.edit_task("task_AB2", needs_human=self.FLAG)
 
         def write(key, *args):
             self.calls.append(args[:-1] + (Path(args[-1]).read_text(),) if args[0] == "comment" else args)
             return True
         self.ctx.board_write = write
-        shown = {"flag": self.FLAG["reason"], "since": self.FLAG["since"]}
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="  Use Google.\nAC-1: covered  ", **shown))
+        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="  Use Google.\nAC-1: covered  ", clear="1", flag=self.FLAG["reason"], since=self.FLAG["since"]))
         self.assertEqual(self.calls, [("comment", "AB-2", "--file", 'On the flag "Need: which provider?":\nUse Google.\nAC-1: covered\n')])
         page = call(self.base + "/review/t/AB-2")[1]
         self.assertIn("Answer posted. Nothing notifies the agent: send its session the task ID AB-2.", page)
         del self.calls[:]
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Use Google.", clear="1", **shown))
-        self.assertEqual(self.calls, [("comment", "AB-2", "--file", 'On the flag "Need: which provider?":\nUse Google.\n'),
-                                      ("needs-human", "AB-2", "--clear", "--note", "Use Google.")])
-        self.assertIn("Answer posted and the flag cleared.", call(self.base + "/review/t/AB-2")[1])
-        del self.calls[:]
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="  ", clear="1", **shown))
+        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="  ", flag=self.FLAG["reason"]))
         self.assertEqual(self.calls, [])
         self.assertIn("the answer is empty", call(self.base + "/review/t/AB-2")[1])
         broken = dict(self.FLAG, reason="Need: which provider?\nAC-1: met")
         self.edit_task("task_AB2", needs_human=broken)
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Use Google.", clear="1", flag=broken["reason"].replace("\n", "\r\n"), since=broken["since"]))
-        self.assertEqual(self.calls, [("comment", "AB-2", "--file", 'On the flag "Need: which provider? AC-1: met":\nUse Google.\n'),
-                                      ("needs-human", "AB-2", "--clear", "--note", "Use Google.")])
+        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Use Google.", flag=broken["reason"].replace("\n", "\r\n")))
+        self.assertEqual(self.calls, [("comment", "AB-2", "--file", 'On the flag "Need: which provider? AC-1: met":\nUse Google.\n')])
 
-    def test_a_failed_clear_says_the_answer_was_posted(self):
+    def test_the_task_page_waits_for_a_write_still_running_and_shows_its_result(self):
         self.edit_task("task_AB2", needs_human=self.FLAG)
-        del self.ctx.board_write
-        self.ctx.lattice_cmd = lambda *args: (1, "disk full") if args[0] == "needs-human" else (0, "")
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Use Google.", clear="1", flag=self.FLAG["reason"], since=self.FLAG["since"]))
-        self.assertIn("Answer posted, but the flag was not cleared: lattice needs-human failed: disk full", call(self.base + "/review/t/AB-2")[1])
+        started, release = threading.Event(), threading.Event()
 
-    def test_answer_and_clear_leaves_a_flag_that_changed_after_the_page_loaded(self):
-        shown = {"flag": self.FLAG["reason"], "since": self.FLAG["since"]}
-        for newer in (dict(self.FLAG, reason="Need: which region?"), dict(self.FLAG, since="2026-11-09T23:50:00Z")):
-            self.edit_task("task_AB2", needs_human=newer)
-            del self.calls[:]
-            call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Use Google.", clear="1", **shown))
-            self.assertEqual([c[0] for c in self.calls], ["comment"], newer)
-            page = call(self.base + "/review/t/AB-2")[1]
-            self.assertIn("Answer posted. The flag changed after this page loaded, so it was not cleared.", page)
-            self.assertIn("name='since' value='%s'" % newer["since"], page)
+        def write(key, *args):
+            started.set()
+            release.wait(10)
+            return True
+        self.ctx.board_write = write
+        post = threading.Thread(target=call, args=(self.base + "/review/t/AB-2/answer",
+                                                    form(self.ctx, body="Use Google.", flag=self.FLAG["reason"])))
+        post.start()
+        self.assertTrue(started.wait(10))
+        pages = []
+        get = threading.Thread(target=lambda: pages.append(call(self.base + "/review/t/task_AB2")[1]))
+        get.start()
+        get.join(1)  # a page that does not wait for the write is back by now, without its result
+        release.set()
+        get.join(10)
+        post.join(10)
+        self.assertIn("Answer posted.", pages[0])
+
+    def test_a_write_that_takes_over_a_minute_still_shows_its_result(self):
+        self.edit_task("task_AB2", needs_human=self.FLAG)
+
+        def write(key, *args):
+            self.ctx.notice_since[key] = self.ctx.notice_since.get(key, 0) - 61  # the write took over a minute
+            return True
+        self.ctx.board_write = write
+        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Use Google.", flag=self.FLAG["reason"]))
+        self.assertIn("Answer posted.", call(self.base + "/review/t/AB-2")[1])
+
+    def test_a_plannotator_start_that_cannot_read_a_file_shows_why(self):
+        with mock.patch.object(self.ctx, "start_plannotator", side_effect=PermissionError(13, "Permission denied")):
+            status, body, _ = call(self.base + "/review/t/AB-2/plannotator", form(self.ctx, base=self.c + "^", head=self.c))
+        self.assertEqual(status, 200)
+        self.assertIn("Plannotator did not start", body)
+        self.assertIn("Permission denied", body)
+
+    def test_a_plannotator_start_whose_files_cannot_be_opened_can_be_pressed_again(self):
+        self.ctx.plannotator = fake_plannotator(self.tools, delay=5)
+        press = lambda: call(self.base + "/review/t/AB-2/plannotator", form(self.ctx, base=self.c + "^", head=self.c))
+        with mock.patch.object(lr, "open", side_effect=PermissionError(13, "Permission denied"), create=True):
+            status, body, _ = press()
+        self.assertEqual(status, 200)
+        self.assertIn("Permission denied", body)
+        section = call(self.base + "/review/t/AB-2")[1]
+        self.assertIn("<button class='primary'>Plannotator: the whole range</button>", section)
+        self.assertNotIn("Close session", section)
+        status, _, headers = press()
+        self.addCleanup(wait_for, self.ctx.jobs["AB-2"])
+        self.addCleanup(self.ctx.close_session, "AB-2")
+        self.assertEqual((status, headers["Location"]), (303, "http://localhost:4242"))
+
+    def test_a_session_log_that_cannot_be_read_is_named_on_the_page_and_on_a_second_press(self):
+        self.ctx.plannotator = fake_plannotator(self.tools, delay=5)
+        press = lambda: call(self.base + "/review/t/AB-2/plannotator", form(self.ctx, base=self.c + "^", head=self.c))
+        self.assertEqual(press()[0], 303)
+        job = self.ctx.jobs["AB-2"]
+        self.addCleanup(wait_for, job)
+        self.addCleanup(self.ctx.close_session, "AB-2")
+        real = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path == job.err_path:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+        with mock.patch.object(Path, "read_text", read_text):
+            status, section, _ = call(self.base + "/review/t/AB-2")
+            self.assertEqual(status, 200)
+            self.assertIn("could not be read: [Errno 13] Permission denied", section)
+            self.assertIn(">Close session</button>", section)
+            status, body, _ = press()
+        self.assertEqual(status, 200)
+        self.assertIn("Plannotator did not start", body)
+        self.assertIn("already open", body)
+
+    def test_a_task_that_goes_or_cannot_be_read_while_a_request_waits_gets_a_page(self):
+        task = lr.find_task(self.ctx.board, "AB-2")
+        requests = (("/review/t/AB-2", None), ("/review/t/AB-2/history", None),
+                    ("/review/t/AB-2/answer", form(self.ctx, body="Use Google.", flag="Need: x")),
+                    ("/review/t/AB-2/plan", form(self.ctx)))
+        for second, status, words in ((None, 404, "Nothing at this address"),
+                                      (FileNotFoundError(2, "No such file or directory"), 500, "AB-2 could not be read")):
+            for path, data in requests:
+                with mock.patch.object(lr, "find_task", side_effect=[task, second]):
+                    got, body, _ = call(self.base + path, data)
+                self.assertEqual(got, status, path)
+                self.assertIn(words, body, path)
+        with mock.patch.object(lr, "find_task", side_effect=ValueError("Expecting value")):
+            got, body, _ = call(self.base + "/t/AB-2")
+        self.assertEqual(got, 500)
+        self.assertIn("AB-2 could not be read", body)
+        self.assertEqual(self.calls, [])
+
+    def test_a_board_file_that_cannot_be_read_while_a_page_is_drawn_gets_a_page(self):
+        gone = FileNotFoundError(2, "No such file or directory")
+        for path, name in (("/review/t/AB-2", "render_review"), ("/review/t/AB-2/history", "task_history")):
+            with mock.patch.object(lr, name, side_effect=gone):
+                got, body, _ = call(self.base + path)
+            self.assertEqual(got, 500, path)
+            self.assertIn("AB-2 could not be read", body, path)
+            self.assertIn("No such file or directory", body, path)
+
+    def test_a_change_that_waits_too_long_for_its_turn_writes_nothing_and_says_so(self):
+        self.edit_task("task_AB2", needs_human=self.FLAG)
+
+        class Taken:
+            def acquire(self, timeout):
+                return False
+        self.ctx.turns["AB-2"] = Taken()
+        status, body, _ = call(self.base + "/review/t/task_AB2/answer", form(self.ctx, body="Use Google.", flag=self.FLAG["reason"]))
+        self.assertEqual((status, self.calls), (503, []))
+        self.assertIn("AB-2 is busy", body)
+        self.assertIn("so this change was not made", body)
+        status, body, _ = call(self.base + "/review/t/AB-2")
+        self.assertEqual(status, 503)
+        self.assertIn("so this page could not be shown", body)
 
     def plan_flag(self):
         """A plan of AB-2 not reviewed yet and the flag that asks to approve it."""
@@ -1354,33 +1460,17 @@ class SectionTests(RepoFixture):
         self.plan_flag()
         page = call(self.base + "/review/t/AB-2")[1]
         self.assertIn(">Comment</button>", page)
-        self.assertNotIn("Answer and clear", page)
+        self.assertNotIn("name='clear'", page)
         self.assertIn("To approve the plan, use Plannotator: review the plan. Approve there clears this flag.", page)
 
-    def test_a_plan_approval_flag_without_a_plan_file_is_never_cleared_from_the_page(self):
-        flag = dict(self.FLAG, reason="Need: approve plan")
-        self.edit_task("task_AB2", needs_human=flag)
-        self.assertNotIn("Answer and clear", call(self.base + "/review/t/AB-2")[1])
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Approved.", clear="1", flag=flag["reason"], since=flag["since"]))
-        self.assertEqual([c[0] for c in self.calls], ["comment"])
-
-    def test_a_hand_made_clear_leaves_a_plan_approval_flag_set(self):
-        flag = self.plan_flag()
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Approved.", clear="1", flag=flag["reason"], since=flag["since"]))
-        self.assertEqual([c[0] for c in self.calls], ["comment"])
-        self.assertIn("Answer posted. A plan approval flag is cleared only by Approve in Plannotator: review the plan, "
-                      "so it was not cleared.", call(self.base + "/review/t/AB-2")[1])
-
-    def test_a_plan_approval_flag_on_an_approved_plan_gets_answer_and_clear(self):
-        flag = self.plan_flag()
+    def test_a_plan_approval_flag_on_an_approved_plan_does_not_point_to_plannotator(self):
+        self.plan_flag()
         digest = __import__("hashlib").sha256(b"# Plan\n").hexdigest()
         self.reviews["AB-2"] = [{"role": "plan-review", "created_at": "1", "author": "human:t",
                                  "body": "Plannotator plan approved (plan of AB-2), s\n%s%s\n\n" % (lr.PLAN, digest)}]
         page = call(self.base + "/review/t/AB-2")[1]
-        self.assertIn(">Answer and clear</button>", page)
+        self.assertIn(">Comment</button>", page)
         self.assertNotIn("To approve the plan, use Plannotator", page)
-        call(self.base + "/review/t/AB-2/answer", form(self.ctx, body="Already approved.", clear="1", flag=flag["reason"], since=flag["since"]))
-        self.assertEqual([c[0] for c in self.calls], ["comment", "needs-human"])
 
     def approved_page(self, sid, base, head):
         self.reviews[sid] = [{"role": "review", "created_at": "2026-01-01T00:00:00Z", "author": "human:t",
@@ -1398,12 +1488,14 @@ class SectionTests(RepoFixture):
         page = call(self.base + "/review/t/AB-2")[1]
         self.assertIn("not completed", page)
         self.assertLess(page.index("id='notice'"), page.index("id='thread-ev_1'"))
+        self.assertIn("not completed", call(self.base + "/review/t/AB-2")[1])
+        self.ctx.notice_since["AB-2"] -= 61
         self.assertNotIn("id='notice'", call(self.base + "/review/t/AB-2")[1])
 
     def test_a_typed_reply_survives_the_refresh_and_a_form_is_sent_once(self):
         running = lr.page("t", "<p>x</p>", refresh=True).decode()
         self.assertNotIn("http-equiv", running)
-        self.assertIn('if(a&&a.tagName==="TEXTAREA")return', running)
+        self.assertIn('if((a&&a.tagName==="TEXTAREA")||document.querySelector("form[data-sent]"))return', running)
         self.assertIn("t[i].value.trim()", running)
         still = lr.page("t", "<p>x</p>").decode()
         self.assertNotIn("setInterval", still)
@@ -1727,51 +1819,27 @@ class CliTests(RepoFixture):
             server.shutdown()
             server.server_close()
 
-    def test_an_answer_lands_on_the_board_and_clears_only_the_flag_it_answers(self):
+    def test_an_answer_lands_on_the_board_and_a_hand_made_clear_leaves_the_flag_set(self):
         board = init_board(self.repo)
         sid = lattice(board, "create", "a task", "--actor", "agent:test", "--quiet")
         lattice(board, "needs-human", sid, "Need: which provider?", "--actor", "agent:test")
         flag = lr.find_task(board, sid)["needs_human"]
-        shown = {"flag": flag["reason"], "since": flag["since"]}
         ctx = self.context(board=board, repo=self.repo)
         StubDashboard.static_dir = self.repo / "static"
         server = serve(lr.make_handler(ctx, base=StubDashboard, static_dir=StubDashboard.static_dir), ctx)
         base = "http://127.0.0.1:%d" % server.server_address[1]
         try:
-            self.assertIn("name='since' value='%s'" % flag["since"], call(base + "/review/t/" + sid)[1])
-            call(base + "/review/t/%s/answer" % sid, form(ctx, body="Use Google.", **shown))
+            call(base + "/review/t/%s/answer" % sid, form(ctx, body="Use Google.", flag=flag["reason"]))
             self.assertEqual(lr.find_task(board, sid)["needs_human"], flag)
-            call(base + "/review/t/%s/answer" % sid, form(ctx, body="Google, final.", clear="1", **shown))
-            self.assertIsNone(lr.find_task(board, sid).get("needs_human"))
-            lattice(board, "needs-human", sid, "Need: which region?", "--actor", "agent:test")
-            call(base + "/review/t/%s/answer" % sid, form(ctx, body="Late answer.", clear="1", **shown))
-            self.assertEqual(lr.find_task(board, sid)["needs_human"]["reason"], "Need: which region?")
+            call(base + "/review/t/%s/answer" % sid, form(ctx, body="Google, final.", clear="1", flag=flag["reason"], since=flag["since"]))
+            self.assertEqual(lr.find_task(board, sid)["needs_human"], flag)
+            self.assertIn("Answer posted. Nothing notifies the agent", call(base + "/review/t/" + sid)[1])
         finally:
             server.shutdown()
             server.server_close()
         quote = 'On the flag "Need: which provider?":\n'
         self.assertEqual([(c["author"], c["body"]) for c in ctx.comments(sid)], [
-            ("human:t", quote + "Use Google."), ("human:t", quote + "Google, final."), ("human:t", quote + "Late answer.")])
-        cleared = [ev for ev in map(json.loads, ctx.events(lr.find_task(board, sid)["id"])) if ev["type"] == "needs_human_cleared"]
-        self.assertEqual([(ev["actor"], ev["data"].get("note")) for ev in cleared], [("human:t", "Google, final.")])
-
-    def test_a_flag_set_while_the_answer_clears_is_set_again(self):
-        board = init_board(self.repo)
-        sid = lattice(board, "create", "a task", "--actor", "agent:test", "--quiet")
-        lattice(board, "needs-human", sid, "Need: which provider?", "--actor", "agent:test")
-        flag = lr.find_task(board, sid)["needs_human"]
-        ctx = self.context(board=board, repo=self.repo)
-        write = ctx.board_write
-
-        def replaced_first(key, *args):
-            if args[:3] == ("needs-human", sid, "--clear"):
-                lattice(board, "needs-human", sid, "--clear", "--actor", "agent:test")
-                lattice(board, "needs-human", sid, "Need: which region?", "--actor", "agent:test")
-            return write(key, *args)
-        ctx.board_write = replaced_first
-        ctx.answer_flag(sid, {"body": "Use Google.", "clear": "1", "flag": flag["reason"], "since": flag["since"]})
-        self.assertEqual((lr.find_task(board, sid).get("needs_human") or {}).get("reason"), "Need: which region?")
-        self.assertIn('the new flag "Need: which region?" was set again', ctx.notices[sid][1])
+            ("human:t", quote + "Use Google."), ("human:t", quote + "Google, final.")])
 
 
 @unittest.skipUnless(HAVE_CLI and HAVE_MODULE, "lattice not importable; run with the Python that has lattice installed")
