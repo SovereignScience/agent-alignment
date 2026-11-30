@@ -1,9 +1,13 @@
 #!/usr/bin/python3 -I
 """privacy_check: stop a commit or push that would publish a private detail.
 
-It runs only in a repository with a .privacy-allow file at its top, which marks
-the repository as public. A commit or push that removes that file is refused,
-so only --no-verify turns the check off. The hooks call it three ways:
+It runs in a repository with a .privacy-allow file at its top, which marks the
+repository as public. A branch without that file is checked against the one on
+origin's default branch at commit, and at push, when a local or remote-tracking
+branch has the file or a pushed branch's history held it, against the one the
+push destination has, or an empty one.
+A commit or push that removes that file is refused, so only --no-verify turns
+the check off. The hooks call it three ways:
   privacy_check.py staged          pre-commit: the staged change
   privacy_check.py message <file>  commit-msg: the commit message
   check_push()                     pre-push: each commit being pushed, so a
@@ -21,8 +25,11 @@ file, images included, is reported by its blob id until someone has looked at
 it, since pixels can show what metadata does not.
 Each finding is printed with a placeholder to use instead. It changes nothing
 and exits 1, so Git cancels. A value that is public anyway, and is not a
-credential, goes on its own line in .privacy-allow; a line there with a
-credential shape is refused.
+credential, goes in .privacy-allow as a line "<path> <value>", which accepts it
+in that one file; a line that does not start with a file, or that has a
+credential shape, is refused. A push is judged by the .privacy-allow the remote
+already has; check_push returns the lines a push adds to it apart, with the
+findings only those lines accept, for pre-push to list and ask about.
 """
 import base64
 import binascii
@@ -40,7 +47,7 @@ from collections import namedtuple
 
 ALLOW = ".privacy-allow"
 REMOVED = "this removes %s, which would turn the privacy check off; to do that on purpose, use --no-verify" % ALLOW
-Finding = namedtuple("Finding", "where kind value")
+Finding = namedtuple("Finding", "where kind value path")
 SUGGEST = {
     "home path": "use ~/, $HOME/ or /home/<user>/",
     "email": "use <email> or user@example.com",
@@ -84,6 +91,7 @@ COPYRIGHT = re.compile(r"(?i)^\W*(?:copyright\b|\(c\)\s*\d{4}|©)")
 TRAILER = re.compile(r"^[\w-]+-by:\s")
 SCISSORS = re.compile(r"^\S ------------------------ >8 ------------------------$")
 B64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+BLOB_ID = re.compile(r"[0-9a-fA-F]{40}")
 
 
 class GitError(Exception):
@@ -94,8 +102,8 @@ class AllowError(Exception):
     pass
 
 
-def git(*args, binary=False, stdin=None):
-    out = subprocess.run(["git", "-c", "core.quotepath=off", *args], input=stdin, capture_output=True)
+def git(*args, binary=False, stdin=None, env=None):
+    out = subprocess.run(["git", "-c", "core.quotepath=off", *args], input=stdin, capture_output=True, env=env)
     if out.returncode != 0:
         raise GitError("git %s: %s" % (" ".join(args[:2]), out.stderr.decode(errors="replace").strip()[:200]))
     return out.stdout if binary else out.stdout.decode("utf-8", "replace")
@@ -195,11 +203,12 @@ def name_regex(names, flags):
     return re.compile(r"(?<![A-Za-z0-9])(?:%s)(?![A-Za-z0-9])" % "|".join(parts), flags) if parts else None
 
 
-def scan(lines, names, allow):
-    """Findings in (where, text) lines. names is (matched in any case, matched as written); a name a shape
-    reveals is looked for in every line too. A credential is never dropped, allowed or shown inside another finding."""
+def scan(lines, names):
+    """Findings in (where, path of the file the text is in or None, text) lines. names is (matched in any case,
+    matched as written); a name a shape reveals is looked for in every line too. A credential is never dropped
+    or shown inside another finding."""
     found, derived, per_line = [], set(), []
-    for where, text in lines:
+    for where, path, text in lines:
         exempt = bool(COPYRIGHT.search(text) or (where.startswith("commit message:") and TRAILER.match(text)))
         hits = []
         for plain, how in variants(text):
@@ -208,10 +217,10 @@ def scan(lines, names, allow):
                     derived.add(name)
                 if not (exempt and kind == "email"):
                     hits.append((kind + how, value))
-        per_line.append((where, text, exempt, hits))
+        per_line.append((where, path, text, exempt, hits))
     loose, exact = names
     patterns = [p for p in (name_regex(loose | derived, re.I), name_regex(exact, 0)) if p]
-    for where, text, exempt, hits in per_line:
+    for where, path, text, exempt, hits in per_line:
         if not exempt:
             hits += [("name", m.group(0)) for pattern in patterns for m in pattern.finditer(text)]
         kept = []
@@ -220,8 +229,7 @@ def scan(lines, names, allow):
                        or (other_kind.startswith("credential") and other.casefold() in value.casefold())
                        for other_kind, other in kept):
                 kept.append((kind, value))
-        found += [Finding(where, kind, value) for kind, value in kept
-                  if kind.startswith("credential") or value.casefold() not in allow]
+        found += [Finding(where, kind, value, path) for kind, value in kept]
     return found
 
 
@@ -269,9 +277,6 @@ def raw_entries(raw):
             status = "D" if set(blob) == {"0"} else "A" if set(meta[-1]) == {"A"} else "M"
             yield status, None, blob, meta[parents], fields[i + 1]
             i += 2
-        elif meta[4][0] in "RC":
-            yield meta[4][0], meta[2], meta[3], meta[1], fields[i + 2]
-            i += 3
         else:
             yield meta[4][0], meta[2], meta[3], meta[1], fields[i + 1]
             i += 2
@@ -323,25 +328,26 @@ def shown(path):
 
 
 def change_lines(patch, raw):
-    """The lines a change adds, its new paths and the metadata of its images; every binary by blob id too."""
+    """The lines a change adds, its new paths and the metadata of its images; every binary by blob id too.
+    A file name is in no file. Its callers diff with --no-renames, so a renamed file is read whole at its new path."""
     lines, binaries, seen = [], [], set()
     for path, number, text in added_lines(patch):
         seen.add(path)
         if text is not None:
-            lines.append(("%s:%d" % (shown(path), number), text))
+            lines.append(("%s:%d" % (shown(path), number), path, text))
     for status, source, blob, mode, path in raw_entries(raw):
         if status == "D" or mode == "160000":
             continue
         label = shown(path)
-        if status in "ACR":
-            lines.append(("%s: file name" % label, path))
+        if status == "A":
+            lines.append(("%s: file name" % label, None, path))
         if path in seen or source == blob:
             continue
         data = git("cat-file", "blob", blob, binary=True)
         if b"\0" not in data[:8000]:
             if source is not None:  # a merge's new text lines are in its combined patch
                 text = data.decode("utf-8", "replace")
-                lines += [("%s:%d" % (label, n), line) for n, line in enumerate(text.splitlines(), 1)]
+                lines += [("%s:%d" % (label, n), path, line) for n, line in enumerate(text.splitlines(), 1)]
             continue
         try:
             meta = png_text(data) if data.startswith(b"\x89PNG\r\n\x1a\n") else \
@@ -349,7 +355,7 @@ def change_lines(patch, raw):
         except (ValueError, IndexError, zlib.error, UnicodeDecodeError):
             meta = None
         binaries.append((label, blob))
-        lines += [("%s: metadata" % label, text) for text in meta or ()]
+        lines += [("%s: metadata" % label, path, text) for text in meta or ()]
     return lines, binaries
 
 
@@ -360,34 +366,69 @@ def message_lines(message, comments=True):
         if SCISSORS.match(line):
             break
         if comments or not line.startswith("#"):
-            lines.append(("commit message:%d" % number, line))
+            lines.append(("commit message:%d" % number, None, line))
     return lines
 
 
+def allowed(finding, allow):
+    """A credential never is; a binary is by its blob id, and any other value only in the file allow lists it for."""
+    return not finding.kind.startswith("credential") and (finding.path, finding.value.casefold()) in allow
+
+
 def checked(lines, binaries, names, allow):
-    return scan(lines, names, allow) + [Finding(path, "binary", blob) for path, blob in binaries
-                                        if blob.casefold() not in allow]
+    found = scan(lines, names) + [Finding(label, "binary", blob, None) for label, blob in binaries]
+    return [f for f in found if not allowed(f, allow)]
 
 
-def read_allow(rev):
-    """The accepted values in .privacy-allow, staged (rev ":") or in a commit; None when there is no such file."""
+def allow_text(rev):
+    """The text of .privacy-allow, staged (rev ":") or in a commit; None when there is no such file."""
     if rev == ":":
         listing = git("ls-files", "-s", "--", ALLOW).split()
         blob = listing[1] if listing else None
     else:
         listing = git("ls-tree", "--full-tree", rev, "--", ALLOW).split()
         blob = listing[2] if listing else None
-    if blob is None:
-        return None
-    allow = set()
-    for number, line in enumerate(git("cat-file", "blob", blob).splitlines(), 1):
-        value = line.strip()
-        if not value or value.startswith("#"):
+    return None if blob is None else git("cat-file", "blob", blob)
+
+
+def read_allow(rev):
+    """The entries of .privacy-allow, staged (rev ":") or in a commit, as {(path, value): line}; None when there
+    is no such file. A line "<path> <value>" accepts the value in that file, and in .privacy-allow itself; a blob
+    id line accepts that binary anywhere, with path None. Any other line, or a credential shape, is refused."""
+    text = allow_text(rev)
+    return None if text is None else allow_entries(text, rev)
+
+
+def allow_entries(text, rev):
+    """The entries of the .privacy-allow text, as read_allow gives them, with each path checked against the files
+    of rev (":" for the staged ones)."""
+    allow, paths = {}, []
+    for number, line in enumerate(text.splitlines(), 1):
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
             continue
-        if CREDENTIAL.search(value) or SECRET_FIELD.search(value):
+        if CREDENTIAL.search(entry) or SECRET_FIELD.search(entry):
             raise AllowError("line %d of %s has a credential shape; that file is public, so remove the line"
                              % (number, ALLOW))
-        allow.add(value.casefold())
+        if BLOB_ID.fullmatch(entry):
+            allow[None, entry.casefold()] = entry
+            continue
+        path, _, value = entry.partition(" ")
+        value = value.strip().casefold()
+        paths.append((number, path if value else None))
+        allow[path, value] = allow[ALLOW, value] = entry
+    if paths:
+        files = git("ls-files", "-z") if rev == ":" else git("ls-tree", "-r", "-z", "--name-only", "--full-tree", rev)
+        files = set(files.split("\0"))
+        missing = [(number, path) for number, path in paths if path not in files]
+        if missing:
+            number, path = missing[0]
+            if path is None:
+                problem = "has only one word; write it as <path> <value>, one exact path a line"
+            else:
+                problem = ("names %s, which is not a file of this repository; change it to the file's current path, "
+                           "as <path> <value>, or remove the line" % path)
+            raise AllowError("line %d of %s %s" % (number, ALLOW, problem))
     return allow
 
 
@@ -458,10 +499,20 @@ def head_or_empty():
         return git("hash-object", "-t", "tree", "/dev/null").strip()
 
 
+def remote_head(remote):
+    """The commit of the remote's default branch as this clone last fetched it, else of its main, or None."""
+    for branch in ("HEAD", "main"):
+        try:
+            return git("rev-parse", "--verify", "-q", "refs/remotes/%s/%s^{commit}" % (remote, branch)).strip()
+        except GitError:
+            pass
+    return None
+
+
 def check_staged(allow, names):
     base = head_or_empty()
-    patch = git("diff-index", "--cached", "-p", "-U0", "-M", "--src-prefix=a/", "--dst-prefix=b/", base)
-    lines, binaries = change_lines(patch, git("diff-index", "--cached", "-z", "-M", base))
+    patch = git("diff-index", "--cached", "-p", "-U0", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base)
+    lines, binaries = change_lines(patch, git("diff-index", "--cached", "-z", "--no-renames", base))
     return checked(lines, binaries, names, allow)
 
 
@@ -472,33 +523,79 @@ def check_message(path, allow, names):
 
 def check_commit(sha, allow, names):
     merge = len(git("rev-list", "--parents", "-n", "1", sha).split()) > 2
-    patch = git("diff-tree", "-p", "-U0", "-M", "--cc", "--root", "--no-commit-id",
+    patch = git("diff-tree", "-p", "-U0", "--no-renames", "--cc", "--root", "--no-commit-id",
                 "--src-prefix=a/", "--dst-prefix=b/", sha)
-    raw = git("diff-tree", "-r", "-z", "-c" if merge else "-M", "--root", "--no-commit-id", sha)
+    raw = git("diff-tree", "-r", "-z", "-c" if merge else "--no-renames", "--root", "--no-commit-id", sha)
     lines, binaries = change_lines(patch, raw)
     lines += message_lines(git("log", "-1", "--format=%B", sha))
     return checked(lines, binaries, names, allow)
 
 
-def check_push(ranges, public):
-    """Findings in each pushed commit, oldest first, against the .privacy-allow at the tip of its ref. ranges
-    holds (tip, the ref's commit on the remote or None, the commits pushed). public is a commit the remote
-    already has, or None; never a commit being pushed."""
-    found, seen, names = [], set(), None
-    for tip, old, shas in ranges:
+def touched(shas):
+    """Whether any of the commits adds, changes or removes .privacy-allow."""
+    return bool(shas) and bool(git("rev-list", "--no-walk", "--full-history", "--stdin", "--", ALLOW,
+                                   stdin="\n".join(shas).encode()).strip())
+
+
+def check_push(ranges, public, default, lacking, applies):
+    """Findings in each pushed commit, oldest first. ranges holds (the ref on the remote, its new value, its
+    commit there or None, the commits pushed). public is a commit the remote already has, or None; never a
+    commit being pushed. default is the commit of the remote's default branch, or None. lacking is None, or
+    why that branch cannot be read here; a ref that would be judged by it is refused with that reason. applies
+    says whether the repository has a .privacy-allow anywhere. The remote's .privacy-allow is the one in the
+    ref's commit there, else in public, else in default; with none there, a commit ref is judged against an
+    empty one where applies, and is not checked where it does not. A ref is judged by the lines of the
+    .privacy-allow at its tip that the remote's has too, or by the remote's when its tip has none; a commit
+    two refs share is judged under each. Returns the findings, the findings that only the tip's other lines
+    accept, and every line the remote's lacks that the tip's .privacy-allow holds or a pushed commit's adds over
+    its first parent's, each checked against the files of the commit that holds it."""
+    found, accepted, added, seen, names = [], [], set(), set(), None
+    for ref, tip, old, shas in ranges:
+        base = known = None
+        for rev in (old or public, default):
+            known = allow_text(rev) if rev else None
+            if known is not None:
+                base = rev
+                break
+        if known is None and lacking:
+            raise GitError(lacking)
+        try:
+            git("rev-parse", "--verify", "-q", tip + "^{commit}")
+        except GitError:
+            if known is not None:
+                raise AllowError("%s does not point to a commit, so the privacy check cannot read it" % ref)
+            continue
         allow = read_allow(tip)
         if allow is None:
-            touched = shas and git("rev-list", "--no-walk", "--full-history", "--stdin", "--", ALLOW,
-                                   stdin="\n".join(shas).encode()).strip()
-            if touched or (old and read_allow(old) is not None):
+            if touched(shas) or (old and base == old):
                 raise AllowError(REMOVED)
-            continue
+            if known is None and not applies:
+                continue
+            allow = read_allow(base) if known is not None else {}
+        known = {line.strip() for line in (known or "").splitlines()}
+        new = {key: line for key, line in allow.items() if line not in known}
+        judged = {key: line for key, line in allow.items() if key not in new}
+        added.update(new.values())
+        for sha in shas:
+            text = allow_text(sha)
+            if text is not None:
+                parents = git("rev-list", "--parents", "-n", "1", sha).split()[1:]
+                inherited = allow_text(parents[0]) if parents else None
+                old_rows = known | {line.strip() for line in (inherited or "").splitlines()}
+                rows = "\n".join("" if line.strip() in old_rows else line for line in text.splitlines())
+                try:
+                    added.update(allow_entries(rows, sha).values())
+                except AllowError as err:
+                    raise AllowError("%s %s" % (sha[:12], err))
         names = machine_names(public) if names is None else names
+        baseline = (frozenset(judged), frozenset(new))
         for sha in reversed(shas):
-            if sha not in seen:
-                seen.add(sha)
-                found += [f._replace(where="%s %s" % (sha[:12], f.where)) for f in check_commit(sha, allow, names)]
-    return found
+            if (sha, baseline) not in seen:
+                seen.add((sha, baseline))
+                for f in check_commit(sha, judged, names):
+                    f = f._replace(where="%s %s" % (sha[:12], f.where))
+                    (accepted if allowed(f, new) else found).append(f)
+    return list(dict.fromkeys(found)), list(dict.fromkeys(accepted)), sorted(added)
 
 
 def report(found, what):
@@ -509,8 +606,8 @@ def report(found, what):
     for f in found:
         value = "value not shown" if f.kind.startswith("credential") else f.value
         print("  %s: %s: %s  (%s)" % (f.where, f.kind, value, SUGGEST[f.kind.split(" (")[0]]), file=sys.stderr)
-    print("Replace each and try again. A value that is public anyway, and is not a credential, can go on "
-          "its own line in %s." % ALLOW, file=sys.stderr)
+    print("Replace each and try again. A value that is public anyway, and is not a credential, can go in %s "
+          "as a line <path> <value> for each file that needs it." % ALLOW, file=sys.stderr)
     return 1
 
 
@@ -519,9 +616,12 @@ def main(argv):
     try:
         allow = read_allow(":")
         if allow is None:
-            if read_allow(head_or_empty()) is None:
+            if allow_text(head_or_empty()) is not None:
+                raise AllowError(REMOVED)
+            default = remote_head("origin")
+            allow = read_allow(default) if default else None
+            if allow is None:
                 return 0
-            raise AllowError(REMOVED)
         if argv[1:] == ["staged"]:
             found = check_staged(allow, machine_names("HEAD"))
         elif len(argv) == 3 and argv[1] == "message":
