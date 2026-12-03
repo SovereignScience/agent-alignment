@@ -170,3 +170,21 @@ prefix_rule(
     decision = "forbidden",
     justification = "The owner picks and completes tasks. Work only the task you were given and leave it in in_review.",
 )
+
+
+# Files change through apply_patch, which the session records.
+prefix_rule(
+    pattern = ["sed", ["-i", "-i.bak", "--in-place", "-Ei", "-ni", "-ri"]],
+    decision = "forbidden",
+    justification = "Edits a file in place from the shell. Change it with apply_patch, then run any next command on its own. Do not edit it another way from the shell.",
+)
+prefix_rule(
+    pattern = ["sed", ["-E", "-n", "-r"], ["-i", "-i.bak", "--in-place"]],
+    decision = "forbidden",
+    justification = "Edits a file in place from the shell. Change it with apply_patch, then run any next command on its own. Do not edit it another way from the shell.",
+)
+prefix_rule(
+    pattern = ["perl", ["-i", "-pi", "-i.bak", "-pi.bak"]],
+    decision = "forbidden",
+    justification = "Edits a file in place from the shell. Change it with apply_patch, then run any next command on its own. Do not edit it another way from the shell.",
+)

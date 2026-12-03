@@ -3,8 +3,8 @@
 
 Blocks pushes, GitHub writes, cluster and host changes, cloud writes, external
 posts, secret reads and shell writes to guardrail files. Sends back commands
-that use cd or a leading NAME=value, and commit messages and shell-written docs
-that carry AI tells. The OS sandbox is the hard boundary; this guard gives
+that use cd, a leading NAME=value or an in-place sed or perl edit, and commit
+messages and shell-written docs that carry AI tells. The OS sandbox is the hard boundary; this guard gives
 fast, clear refusals on top of it.
 """
 import fnmatch
@@ -73,6 +73,13 @@ LEAD_ASSIGNMENT = re.compile(
 ASSIGN_SEND_BACK = ("A leading NAME=value makes the owner approve the command. Put the value in the "
                     "command itself, or run it as env NAME=value <command> when the program reads it "
                     "from its environment.")
+IN_PLACE_SEND_BACK = ("sed -i and perl -i edit a file from the shell, which makes the owner approve the "
+                      "command and leaves an edit /rewind cannot undo. Change the file with the Edit tool "
+                      "(in Codex, apply_patch), then run any next command on its own. Do not edit it another "
+                      "way from the shell.")
+# Per program: switches whose value is the rest of the word, and switches whose
+# value is the rest of the word or else the next word.
+IN_PLACE_VALUES = {"sed": ("", "efl"), "perl": ("0CdDFIlmMx", "eE")}
 ASSIGN_RX = re.compile(
     r"(?:^|[\s;&|(])(?:export\s+|local\s+|readonly\s+|declare\s+(?:-\w+\s+)?)?"
     r"([A-Za-z_]\w*)=(?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|([^\s;&|)]*))"
@@ -699,6 +706,40 @@ def check_http(name, args):
         deny(name + " write to a remote host")
 
 
+def edits_in_place(name, args):
+    """True when a sed or perl call rewrites its input files (-i, in a switch
+    cluster too). GNU sed takes switches after its script; perl stops at the first
+    word that is not a switch."""
+    if name not in IN_PLACE_VALUES:
+        return False
+    rest_only, rest_or_next = IN_PLACE_VALUES[name]
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a == "--":
+            return False
+        if name == "sed" and (a == "--in-place" or a.startswith("--in-place=")):
+            return True
+        if a.startswith("--"):
+            skip = name == "sed" and a in ("--expression", "--file", "--line-length")
+            continue
+        if not a.startswith("-") or a == "-":
+            if name == "perl":
+                return False
+            continue
+        for k, ch in enumerate(a[1:], 1):
+            if ch == "i":
+                return True
+            if ch in rest_only:
+                break
+            if ch in rest_or_next:
+                skip = k == len(a) - 1
+                break
+    return False
+
+
 def check_guardrail_writes(name, args):
     if name in ("cp", "mv", "install", "ln", "rsync"):
         targets = [a for a in args if not a.startswith("-")][-1:]
@@ -706,9 +747,7 @@ def check_guardrail_writes(name, args):
         targets = [a for a in args if not a.startswith("-")]
     elif name == "dd":
         targets = [a[3:] for a in args if a.startswith("of=")]
-    elif name in ("sed", "perl") and any(a.startswith("-i") or a.startswith("--in-place")
-                                         or (name == "perl" and re.fullmatch(r"-\w*i\w*", a))
-                                         for a in args):
+    elif edits_in_place(name, args):
         targets = file_operands("sed", args) if name == "sed" else \
             [a for a in args if not a.startswith("-")][1:]
     else:
@@ -792,6 +831,8 @@ def check_argv(argv):
                     rest.append(b)
                 check_argv(rest)
     check_guardrail_writes(name, args)
+    if edits_in_place(name, args):
+        raise Rewrite(IN_PLACE_SEND_BACK)
     if name == "git":
         check_git(args)
         if "credential" in args[:3] and any(a in ("fill", "get") for a in args):
