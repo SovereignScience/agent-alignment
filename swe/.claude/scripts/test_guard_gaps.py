@@ -245,6 +245,32 @@ class RefusalWording(unittest.TestCase):
         self.assertIn("env NAME=value <command>", reason)
         self.assertNotIn("remote writes", reason)
 
+    def test_an_in_place_edit_is_sent_back_to_the_edit_tool(self):
+        commands = [
+            "sed -i s/a/b/ notes.txt", "sed -i.bak 's/a/b/' notes.txt", "sed --in-place s/a/b/ notes.txt",
+            "sed -Ei 's/a+/b/' notes.txt", "sed 's/a/b/' -i notes.txt", "/usr/bin/sed -i s/a/b/ notes.txt",
+            "perl -pi -e 's/a/b/' notes.txt", "perl -i -pe 's/a/b/' notes.txt", "perl -i.bak -pe 's/a/b/' notes.txt",
+            "git status && sed -i s/a/b/ notes.txt", "env LC_ALL=C sed -i s/a/b/ notes.txt",
+            "echo $(sed -i s/a/b/ notes.txt)", "find . -name '*.txt' -exec sed -i s/a/b/ {} +",
+            "printf notes.txt | xargs sed -i s/a/b/",
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(decision(GUARD, command), "deny")
+                reason = self.reason(command)
+                self.assertTrue(reason.startswith("sed -i and perl -i edit a file from the shell"), reason)
+                self.assertIn("Change the file with the Edit tool", reason)
+                self.assertNotIn("remote writes", reason)
+        reason = self.reason("sed -i s/a/b/ .claude/settings.json")
+        self.assertTrue(reason.startswith("Blocked: changing an agent guardrail from the shell."), reason)
+
+    def test_sed_and_perl_that_only_read_pass(self):
+        for command in ("sed -n 1,20p notes.txt", "sed 's/a/b/' notes.txt", "sed 's/a/b/' notes.txt > out.log",
+                        "sed -e 's/i/I/' notes.txt", "perl -ne 'print if /a/' notes.txt",
+                        "perl -Mstrict -e 'print 1'", "perl -le 'print 1'"):
+            with self.subTest(command=command):
+                self.assertEqual(decision(GUARD, command), "allow")
+
     def test_a_standalone_assignment_before_a_command_is_sent_back(self):
         for command in ("DIR=/tmp/x; ls $DIR", "DIR=/tmp/x && ls $DIR"):
             with self.subTest(command=command):
