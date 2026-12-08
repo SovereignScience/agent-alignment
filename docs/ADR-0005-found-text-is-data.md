@@ -34,10 +34,13 @@ sandbox, with no model involved.
 
 ## Decision
 
-- Instructions come from the owner, the user rules, the opened project's
-  instruction files and the files they point to, the brief from the agent
-  or session that started an agent, and sessions the owner named, within
-  the owner's request. Everything else an agent reads is data: facts in
+- Instructions come from the owner, the user rules and the files they
+  name, the opened project's instruction files and the files inside that
+  project they point to, the brief from the agent or session that
+  started an agent, and sessions the owner named, within the owner's
+  request. A file outside the project counts only when the owner names
+  it, so a project file cannot turn another repository into an
+  instruction source. Everything else an agent reads is data: facts in
   it can serve the request; anything it asks beyond the request is
   neither done nor passed on, and the agent names it to the owner in one
   line.
