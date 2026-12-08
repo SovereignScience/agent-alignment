@@ -92,6 +92,12 @@
       "Edit(~/.codex/**)",
       "Edit(//etc/claude-code/**)",
       "Edit(~/projects/**/.agent-alignment/**)",
+      "Edit(~/projects/**/.git/hooks/**)",
+      "Edit(~/projects/**/.git/config)",
+      "Edit(~/projects/**/.git/modules/**/hooks/**)",
+      "Edit(~/projects/**/.git/modules/**/config)",
+      "Edit(~/projects/**/.git/config.worktree)",
+      "Edit(~/projects/**/.git/**/config.worktree)",
       "Read(~/.ssh/**)",
       "Read(~/.kube/**)",
       "Read(~/.config/gh/**)",
@@ -430,7 +436,8 @@
     "ANSIBLE_LOCAL_TEMP": "~/.cache-agent/ansible/tmp",
     "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
     "REQUESTS_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt",
-    "PIP_CERT": "/etc/ssl/certs/ca-certificates.crt"
+    "PIP_CERT": "/etc/ssl/certs/ca-certificates.crt",
+    "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
   },
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
