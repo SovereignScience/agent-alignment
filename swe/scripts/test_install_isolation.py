@@ -384,10 +384,17 @@ class Installer(unittest.TestCase):
         self.assertIn("Edit(~/projects/**/.git/config.worktree)", managed["permissions"]["deny"])
         self.assertIn("Edit(~/projects/**/.git/**/config.worktree)", managed["permissions"]["deny"])
         self.assertEqual(managed["env"]["ANTHROPIC_BASE_URL"], "https://api.anthropic.com")
+
+    def test_every_codex_glob_is_a_denial(self):
+        # Codex refuses to start on a glob with any other access: "filesystem glob path ... only supports
+        # `deny` access; use an exact path or trailing `/**` for `read` subtree access".
+        code, out = self.run_installer(apply=True)
+        self.assertEqual(code, 0, out)
         fs = self.requirements()["permissions"]["alignment_workstation"]["filesystem"]
-        for path in ("**/.git/hooks", "**/.git/config", "**/.git/modules/**/hooks", "**/.git/modules/**/config",
-                     "**/.git/config.worktree", "**/.git/**/config.worktree"):
-            self.assertEqual(fs[":workspace_roots"][path], "read")
+        entries = list(fs.items()) + list(fs.get(":workspace_roots", {}).items())
+        globs = {path: access for path, access in entries if any(c in path for c in "*?[")}
+        self.assertTrue(globs)
+        self.assertEqual({path: "deny" for path in globs}, globs)
 
     def test_a_workspace_outside_home_gets_absolute_permission_paths(self):
         outside = pathlib.Path(self.tmp.name, "srv", "projects")
