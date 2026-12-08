@@ -5,7 +5,9 @@ It follows no symbolic link, reads only regular files, at most READ_LIMIT bytes 
 anything unprintable in what it prints, so a repository it does not trust cannot make it hang or hide a
 line behind terminal control characters. It reads nothing outside the checkout: a .git file, commondir
 or core.hooksPath that points elsewhere is reported with its real path and left unread, unless the owner
-passes --follow-outside. Paths outside the checkout are always shown in full.
+passes --follow-outside. Paths outside the checkout are always shown in full. It lists the hooks in
+.git/hooks and in every folder a core.hooksPath in the checkout's git config names, and leaves which
+one git uses to the reader.
 """
 import argparse
 import json
@@ -58,29 +60,20 @@ def kind_of(path):
 
 
 def load(path):
-    """(at most READ_LIMIT + 1 bytes, None) for a regular file it can read, else (None, why not)."""
-    other = kind_of(path)
-    if other is None:
-        try:
-            with open(path, "rb") as handle:
-                return handle.read(READ_LIMIT + 1), None
-        except OSError as error:
-            other = "unreadable (%s)" % error.strerror
-    return None, other
+    """(at most READ_LIMIT + 1 bytes, None) for a regular file, else (None, what is there instead). The checks
+    apply to the file it opened, so it never reads through a symbolic link or waits on a pipe."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        return None, kind_of(path) or "unreadable (%s)" % error.strerror
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "not a regular file"
+        return handle.read(READ_LIMIT + 1), None
 
 
 def text(data):
     return data[:READ_LIMIT].decode(errors="replace")
-
-
-def last(pairs, key):
-    """The value git would use for key: the last one set, or None."""
-    values = [v for k, v in pairs or () if k.lower() == key]
-    return values[-1] if values else None
-
-
-def git_bool(value):
-    return value is not None and value.strip().lower() in ("", "true", "yes", "on", "1")
 
 
 class Scan:
@@ -95,8 +88,9 @@ class Scan:
         return real == self.root or real.startswith(self.root + os.sep)
 
     def label(self, path):
-        real = os.path.realpath(path)
-        return os.path.relpath(real, self.root) if self.inside(path) else real
+        """path by its own name in its folder's real path, relative when inside the checkout."""
+        named = Path(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+        return os.path.relpath(named, self.root) if self.inside(named.parent) else str(named)
 
     def allowed(self, path, what):
         """True if path may be read; otherwise report it, with its real path, and return False."""
@@ -107,12 +101,12 @@ class Scan:
         return False
 
     def git_dirs(self):
-        """(own, common, problem): the git folder with this checkout's own files, the shared one git takes
-        config and hooks from, and, when the shared one could not be found, why."""
+        """(own, common): the git folder with this checkout's own files, and the shared one git takes config
+        and hooks from, None when it was not read."""
         git = self.repo / ".git"
         if git.is_symlink():
             self.found.append(("git runs", ".git", kind_of(git)))
-            return None, None, None
+            return None, None
         if git.is_dir():
             own = git
         elif git.is_file():
@@ -120,90 +114,69 @@ class Scan:
             match = re.match(r"gitdir:\s*(.+)", text(data).strip()) if data is not None else None
             if not match:
                 self.found.append(("git runs", ".git", other or "a .git file with no gitdir line"))
-                return None, None, None
+                return None, None
             own = (self.repo / match.group(1)).resolve()
             if not own.is_dir() or not self.allowed(own, ".git gitdir"):
-                return None, None, None
+                return None, None
         else:
-            return None, None, None
+            return None, None
         pointer = own / "commondir"
         if not os.path.lexists(pointer):
-            return own, own, None
+            return own, own
         where = "commondir in " + self.label(own)
-        problem = "the shared git folder named in %s was not read" % self.label(own)
         data, other = load(pointer)
         if other:
             self.found.append(("git runs", where, other + "; not read"))
-            return own, None, problem
+            return own, None
         common = (own / text(data).strip()).resolve()
-        if not self.allowed(common, where):
-            return own, None, problem
-        if not common.is_dir():
-            self.found.append(("git runs", where, "points to %s, which is not a folder" % self.label(common)))
-            return own, None, problem
-        return own, common, None
+        if not self.allowed(common, where) or not common.is_dir():
+            return own, None
+        return own, common
 
     def config_settings(self, data):
-        """(pairs, problem): the settings git reads from data, with includes off. pairs is None, and problem
-        says why, when git did not parse them."""
+        """The settings git reads from data, with includes off, or None when git cannot parse them."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         with tempfile.NamedTemporaryFile(prefix="repo_check-", suffix=".cfg") as copy:
             copy.write(data)
             copy.flush()
-            try:
-                run = subprocess.run(["git", "config", "--file", copy.name, "--no-includes", "--list", "--null"],
-                                     capture_output=True, env=dict(env, GIT_CONFIG_NOSYSTEM="1", HOME="/nonexistent"),
-                                     timeout=10)
-            except subprocess.TimeoutExpired:
-                return None, "git did not finish parsing it"
+            run = subprocess.run(["git", "config", "--file", copy.name, "--no-includes", "--list", "--null"],
+                                 capture_output=True, env=dict(env, GIT_CONFIG_NOSYSTEM="1", HOME="/nonexistent"),
+                                 timeout=10)
         if run.returncode != 0:
-            return None, "git cannot parse it"
+            return None
         pairs = []
         for item in run.stdout.decode(errors="replace").split("\0"):
             if item:
                 key, _, value = item.partition("\n")
                 pairs.append((key, value))
-        return pairs, None
+        return pairs
 
     def config(self, path):
-        """Report path's command-running settings. Returns (pairs, complete): pairs is [] for no file and
-        None when git could not read it; complete is False when the file was cut, unread or unparsed."""
+        """Report path's command-running settings and return its settings: [] for no file, None when it
+        was not read or git cannot parse it."""
         if not os.path.lexists(path):
-            return [], True
+            return []
         where = self.label(path)
         data, other = load(path)
         if other:
             self.found.append(("git runs", where, other + "; not read"))
-            return None, False
+            return None
         notes = ["only its first %d bytes were read" % READ_LIMIT] if len(data) > READ_LIMIT else []
         data = data[:READ_LIMIT]
-        pairs, problem = self.config_settings(data)
-        if problem:
-            notes.append(problem + "; matching lines follow")
+        pairs = self.config_settings(data)
+        if pairs is None:
+            notes.append("git cannot parse it; matching lines follow")
         if notes:
             self.found.append(("git runs", where, "; ".join(notes)))
         if pairs is None:
             self.found += [("git runs", "%s:%d" % (where, n), line.strip())
                            for n, line in enumerate(text(data).splitlines(), 1) if GIT_RUNS.search(line)]
-            return None, False
+            return None
         for key, value in pairs:
             parts = key.lower().split(".")
             if parts[-1] in RUN_KEYS or parts[0] in RUN_SECTIONS:
                 self.found.append(("git runs", where, "%s = %s" % (key, value)))
-        return pairs, not notes
-
-    def user_hooks_path(self):
-        """(value, problem): core.hooksPath from your global and system git config, read from outside any
-        checkout; problem says so when git did not answer."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        try:
-            run = subprocess.run(["git", "config", "--get", "core.hooksPath"], capture_output=True, env=env,
-                                 cwd="/", timeout=10)
-        except subprocess.TimeoutExpired:
-            run = None
-        if run is None or run.returncode not in (0, 1):
-            return None, "your global or system git config was not read"
-        return run.stdout.decode(errors="replace").strip() or None, None
+        return pairs
 
     def hooks(self, folder, kind="git hook"):
         if folder.is_symlink():
@@ -213,54 +186,19 @@ class Scan:
                            if not h.name.endswith(".sample") and not h.is_dir()]
 
     def git(self):
-        own, common, problem = self.git_dirs()
+        own, common = self.git_dirs()
         if own is None:
             return
         main = common or own
-        local, local_ok = self.config(main / "config")
-        worktree_file = own / "config.worktree"
-        extra, extra_ok = self.config(worktree_file)
-        # Git reads config.worktree only while extensions.worktreeConfig is on.
-        worktree_on = git_bool(last(local, "extensions.worktreeconfig"))
-        if extra and not worktree_on:
-            self.found.append(("git runs", self.label(worktree_file),
-                               "git ignores this file while extensions.worktreeConfig is off"))
-        used = [local] + ([extra] if worktree_on else [])
-        unresolved = [problem] if problem else []
-        if not local_ok or (worktree_on and not extra_ok):
-            unresolved.append("a config file was not fully read")
-        if any(k.lower().split(".")[0] in ("include", "includeif") for pairs in used if pairs for k, _ in pairs):
-            unresolved.append("an include can change it")
-        if worktree_on and last(extra, "core.hookspath") is not None:
-            value, source = last(extra, "core.hookspath"), "the checkout's config.worktree"
-        elif last(local, "core.hookspath") is not None:
-            value, source = last(local, "core.hookspath"), "the checkout's git config"
-        else:
-            value, missed = self.user_hooks_path()
-            source = "your global or system git config"
-            if missed:
-                unresolved.append(missed)
-        default = main / "hooks"
-        active = None
-        if value:
-            active = Path(os.path.expanduser(value))
-            if not active.is_absolute():
-                active = self.repo / active
-        if unresolved:
-            self.found.append(("git hook", "core.hooksPath", "unresolved: %s; the hooks below may not be the ones "
-                               "git runs" % " and ".join(unresolved)))
-            self.hooks(default, "possible hook")
-            if active is not None and self.allowed(active, "core.hooksPath"):
-                self.hooks(active, "possible hook")
-        elif active is not None:
-            self.found.append(("git hook", "core.hooksPath", "%s sets it to %s; git runs hooks from there"
-                               % (source, self.label(active))))
-            if self.allowed(active, "core.hooksPath"):
-                self.hooks(active)
-            if os.path.realpath(default) != os.path.realpath(active):
-                self.hooks(default, "inactive hook")
-        else:
-            self.hooks(default)
+        folders = [main / "hooks"]
+        for path in (main / "config", own / "config.worktree"):
+            for key, value in self.config(path) or ():
+                if key.lower() == "core.hookspath" and value:
+                    folder = Path(os.path.expanduser(value))
+                    folders.append(folder if folder.is_absolute() else self.repo / folder)
+        for folder in dict.fromkeys(folders):
+            if self.allowed(folder, "core.hooksPath"):
+                self.hooks(folder)
         for sub in ("modules", "worktrees"):
             top = main / sub
             if top.is_dir() and not top.is_symlink():
