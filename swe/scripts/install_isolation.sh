@@ -68,6 +68,8 @@ if [ "$apply" = yes ]; then
     done
 fi
 [ -d "$workspace" ] || { echo "SWE_WORKSPACE $workspace does not exist" >&2; exit 1; }
+# Absolute, so the permission rules below never take a path relative to the settings file.
+workspace=$(realpath -s -- "$workspace")
 test_dirs=no
 [ -z "${SWE_ETC:-}${SWE_CODEX_ETC:-}" ] || test_dirs=yes
 stage="$(mktemp -d)"
@@ -125,8 +127,11 @@ for top, subs in ((etc, ("hooks", "managed-settings.d")), (codex_etc, ())):
         for sub in subs:
             managed_dir(os.path.join(top, sub))
 
-# Managed settings: the reviewed example with the workspace root filled in.
+# Managed settings: the reviewed example with the workspace root filled in. In a
+# permission rule such as Edit(...), one leading slash means relative to the
+# settings file, so a workspace outside home takes the absolute // form there.
 text = pathlib.Path(swe, ".claude/managed-settings.example.json").read_text()
+text = text.replace("(~/projects", "(" + (ws if ws.startswith("~/") else "/" + ws))
 managed = json.loads(text.replace("~/projects", ws))
 for key, value in managed.get("env", {}).items():
     if value.startswith("~/"):
