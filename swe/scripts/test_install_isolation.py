@@ -74,10 +74,12 @@ class Installer(unittest.TestCase):
 
     def env(self, **extra):
         parent = {key: value for key, value in os.environ.items() if key not in CA_NAMES}
-        return dict(parent, HOME=str(self.home), SWE_WORKSPACE=str(self.home / "projects"),
-                    SWE_ETC=str(self.etc / "claude-code"), SWE_CODEX_ETC=str(self.etc / "codex"),
-                    SWE_MANAGED_LOCAL=str(self.local), PATH="%s:%s" % (self.bin, os.environ["PATH"]),
-                    GIT_DIR=str(self.repo / ".git"), **extra)
+        env = dict(parent, HOME=str(self.home), SWE_WORKSPACE=str(self.home / "projects"),
+                   SWE_ETC=str(self.etc / "claude-code"), SWE_CODEX_ETC=str(self.etc / "codex"),
+                   SWE_MANAGED_LOCAL=str(self.local), PATH="%s:%s" % (self.bin, os.environ["PATH"]),
+                   GIT_DIR=str(self.repo / ".git"))
+        env.update(extra)
+        return env
 
     def run_installer(self, codex=PROFILE, local=None, user=None, apply=False, cwd=None, **extra):
         if codex is None:
@@ -370,6 +372,39 @@ class Installer(unittest.TestCase):
         self.assertIn("~/.netrc (does not exist)", out)
         config = tomllib.loads((self.home / ".codex/config.toml").read_text())
         self.assertEqual(config["default_permissions"], "alignment_workstation")
+
+    def test_agents_cannot_plant_git_hooks_or_git_config_and_the_api_host_is_pinned(self):
+        code, out = self.run_installer(apply=True)
+        self.assertEqual(code, 0, out)
+        managed = json.loads((self.etc / "claude-code/managed-settings.json").read_text())
+        self.assertIn("Edit(~/projects/**/.git/hooks/**)", managed["permissions"]["deny"])
+        self.assertIn("Edit(~/projects/**/.git/config)", managed["permissions"]["deny"])
+        self.assertIn("Edit(~/projects/**/.git/modules/**/hooks/**)", managed["permissions"]["deny"])
+        self.assertIn("Edit(~/projects/**/.git/modules/**/config)", managed["permissions"]["deny"])
+        self.assertIn("Edit(~/projects/**/.git/config.worktree)", managed["permissions"]["deny"])
+        self.assertIn("Edit(~/projects/**/.git/**/config.worktree)", managed["permissions"]["deny"])
+        self.assertEqual(managed["env"]["ANTHROPIC_BASE_URL"], "https://api.anthropic.com")
+        fs = self.requirements()["permissions"]["alignment_workstation"]["filesystem"]
+        for path in ("**/.git/hooks", "**/.git/config", "**/.git/modules/**/hooks", "**/.git/modules/**/config",
+                     "**/.git/config.worktree", "**/.git/**/config.worktree"):
+            self.assertEqual(fs[":workspace_roots"][path], "read")
+
+    def test_a_workspace_outside_home_gets_absolute_permission_paths(self):
+        outside = pathlib.Path(self.tmp.name, "srv", "projects")
+        outside.mkdir(parents=True)
+        code, out = self.run_installer(apply=True, SWE_WORKSPACE=str(outside))
+        self.assertEqual(code, 0, out)
+        managed = json.loads((self.etc / "claude-code/managed-settings.json").read_text())
+        self.assertIn("Edit(/%s/**/.git/config)" % outside, managed["permissions"]["deny"])
+        self.assertIn("Edit(/%s/**/.agent-alignment/**)" % outside, managed["permissions"]["deny"])
+        self.assertFalse([r for r in managed["permissions"]["deny"] if r.startswith(("Edit(%s" % outside,
+                                                                                    "Read(%s" % outside))])
+        self.assertIn("%s/CLAUDE.md" % outside, managed["sandbox"]["filesystem"]["denyWrite"])
+        code, out = self.run_installer(apply=True, SWE_WORKSPACE="srv/projects", cwd=self.tmp.name)
+        self.assertEqual(code, 0, out)
+        managed = json.loads((self.etc / "claude-code/managed-settings.json").read_text())
+        self.assertIn("Edit(/%s/**/.git/config)" % outside, managed["permissions"]["deny"])
+        self.assertNotIn("Edit(/srv/projects/**/.git/config)", managed["permissions"]["deny"])
 
     def test_a_reopen_never_overrides_a_denial(self):
         (self.home / ".config/git").mkdir(parents=True)
