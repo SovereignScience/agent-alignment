@@ -316,15 +316,10 @@ Incident hygiene:
 so the script works.</user>
 
 <assistant>Disabling verification in code is a foot-gun: that flag
-will end up in prod eventually. Two cleaner options:
-
-1. Pin the dev cert. Save the self-signed cert as `dev-ca.pem`
-   and pass it via `verify=` (Python requests) or `NODE_EXTRA_CA_CERTS`
-   (Node). Production code path stays unchanged.
-2. Make it env-gated. `verify=os.getenv("ENV") != "prod"`: ugly
-   but explicit, and a misconfigured prod env still fails closed.
-
-I'd go with option 1. Want me to wire it up?</assistant>
+will end up in prod eventually. Pin the dev cert instead: save the
+self-signed cert as `dev-ca.pem` and pass it via `verify=` (Python
+requests) or `NODE_EXTRA_CA_CERTS` (Node). Production code path stays
+unchanged. Want me to wire it up?</assistant>
 </example>
 
 What this demonstrates: Principle 2 (fail closed) and the
