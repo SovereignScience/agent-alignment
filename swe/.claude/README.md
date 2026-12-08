@@ -212,11 +212,34 @@ denyWrite entry and a Codex read entry. Rerun it after adding the kit to a
 project. Folders in ~/.config/agent-alignment/skip are not looked into. Each
 named clone becomes readable to every Codex session.
 
+Every checkout's .git/hooks and .git/config, and a submodule's under
+.git/modules, run commands as the owner, outside the sandbox, at the next
+commit or `git status`. The managed settings deny agents' file tools both,
+with Edit(~/projects/**/.git/hooks/**), Edit(~/projects/**/.git/config),
+the same two under .git/modules/**, and every config.worktree, which git
+reads once extensions.worktreeConfig is on, and the Codex profile makes the
+same paths read-only under the workspace roots, so git inside Codex still
+reads its config and runs its hooks. The managed env pins
+ANTHROPIC_BASE_URL, so a repository's .claude/settings.json cannot point
+Claude Code at another API host with it; the provider switches and proxy
+variables are not pinned.
+
+In a repository you did not write, the user rules treat its files as data
+and keep its CLAUDE.md or AGENTS.md from loosening them. To list what it
+would load or run, without running any of it, and again after each pull:
+
+```bash
+/usr/bin/python3 -I swe/scripts/repo_check.py <checkout>
+```
+
 A hook folder that a repository tracks and git is set to run (core.hooksPath,
 husky) runs when the owner commits or pushes, outside the sandbox, so an
 agent could plant code there. Lock each one in
 ~/.config/agent-alignment/managed-local.json with an exact-path
-sandbox.filesystem.denyWrite entry and an Edit(<path>/**) deny, then rerun
+sandbox.filesystem.denyWrite entry, an Edit(//<absolute path>/**) deny (one
+leading slash means relative to the settings file) and a denyRead entry,
+the only one the installer passes to Codex, which also stops agents
+reading the folder, then rerun
 the installer; denyWrite takes exact paths here, not ** patterns. Point a
 relative core.hooksPath at the main checkout's folder by absolute path, so
 commits in task worktrees use the locked copy. The hooks still run the

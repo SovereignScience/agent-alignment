@@ -135,6 +135,12 @@ glob_scan_max_depth = 8
 "**/id_rsa" = "deny"
 "**/id_ed25519" = "deny"
 "**/id_ecdsa" = "deny"
+"**/.git/hooks" = "read"
+"**/.git/config" = "read"
+"**/.git/modules/**/hooks" = "read"
+"**/.git/modules/**/config" = "read"
+"**/.git/config.worktree" = "read"
+"**/.git/**/config.worktree" = "read"
 
 [shell_environment_policy]
 inherit = "core"
