@@ -6,6 +6,7 @@ import pathlib
 import shutil
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -19,6 +20,13 @@ CREDENTIALS = '[credential]\n\thelper = "!f() { echo username=u; echo password=p
 class Quiet(wsgiref.simple_server.WSGIRequestHandler):
     def log_message(self, *args):
         pass
+
+
+class Server(wsgiref.simple_server.WSGIServer):
+    def handle_error(self, request, client_address):
+        # A client that drops the connection, as git does when it refuses the certificate, is what some tests expect.
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            super().handle_error(request, client_address)
 
 
 @unittest.skipUnless(shutil.which("lattice"), "lattice is not installed")
@@ -75,7 +83,7 @@ class BoardSetup(unittest.TestCase):
                  "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
                  "-keyout", "/dev/stdout", "-out", "/dev/stdout"], capture_output=True, text=True, check=True).stdout)
             self.env.update(GIT_SSL_CAINFO=str(self.tls), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-        server = wsgiref.simple_server.make_server("127.0.0.1", 0, app, handler_class=Quiet)
+        server = wsgiref.simple_server.make_server("127.0.0.1", 0, app, server_class=Server, handler_class=Quiet)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.tls)
         server.socket = context.wrap_socket(server.socket, server_side=True)
