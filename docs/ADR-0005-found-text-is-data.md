@@ -86,8 +86,8 @@ sandbox, with no model involved.
 - swe/user/CLAUDE.md and SECURITY_PROTOCOL.md rule 11 carry the same
   limits.
 - test_install_isolation.py checks the managed denials and the pinned URL
-  are installed, and that every Codex glob is a denial, the only kind
-  Codex starts on.
+  are installed, and that every Codex glob is a denial; Codex refuses to
+  start on any other glob except a read of a whole folder ending in /**.
 - After an install, a new Claude session in a project is refused a Write
   to .git/hooks and an Edit of .git/config; until that has been seen, the
   lock is installed but not shown to work.
