@@ -116,7 +116,7 @@ class Scan:
             if not match or "\0" in match.group(1):
                 self.found.append(("git runs", ".git", other or "a .git file with no usable gitdir line"))
                 return None, None
-            own = (self.repo / match.group(1)).resolve()
+            own = Path(os.path.realpath(self.repo / match.group(1)))
             if not own.is_dir() or not self.allowed(own, ".git gitdir"):
                 return None, None
         else:
@@ -131,7 +131,7 @@ class Scan:
         if other:
             self.found.append(("git runs", where, other + "; not read"))
             return own, None
-        common = (own / text(data).strip()).resolve()
+        common = Path(os.path.realpath(own / text(data).strip()))
         if not self.allowed(common, where) or not common.is_dir():
             return own, None
         return own, common
