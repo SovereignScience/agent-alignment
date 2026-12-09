@@ -217,9 +217,10 @@ Every checkout's .git/hooks and .git/config, and a submodule's under
 commit or `git status`. The managed settings deny agents' file tools both,
 with Edit(~/projects/**/.git/hooks/**), Edit(~/projects/**/.git/config),
 the same two under .git/modules/**, and every config.worktree, which git
-reads once extensions.worktreeConfig is on, and the Codex profile makes the
-same paths read-only under the workspace roots, so git inside Codex still
-reads its config and runs its hooks. The managed env pins
+reads once extensions.worktreeConfig is on. Codex keeps each workspace
+root's .git read-only through `extends = ":workspace"`; its profile names no
+.git paths, because Codex refuses to start on a glob path set to anything
+but `deny`. The managed env pins
 ANTHROPIC_BASE_URL, so a repository's .claude/settings.json cannot point
 Claude Code at another API host with it; the provider switches and proxy
 variables are not pinned.

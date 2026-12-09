@@ -384,10 +384,38 @@ class Installer(unittest.TestCase):
         self.assertIn("Edit(~/projects/**/.git/config.worktree)", managed["permissions"]["deny"])
         self.assertIn("Edit(~/projects/**/.git/**/config.worktree)", managed["permissions"]["deny"])
         self.assertEqual(managed["env"]["ANTHROPIC_BASE_URL"], "https://api.anthropic.com")
+
+    def test_every_codex_glob_is_a_denial(self):
+        # Codex refuses to start on a glob with any other access: "filesystem glob path ... only supports
+        # `deny` access; use an exact path or trailing `/**` for `read` subtree access".
+        code, out = self.run_installer(apply=True)
+        self.assertEqual(code, 0, out)
         fs = self.requirements()["permissions"]["alignment_workstation"]["filesystem"]
-        for path in ("**/.git/hooks", "**/.git/config", "**/.git/modules/**/hooks", "**/.git/modules/**/config",
-                     "**/.git/config.worktree", "**/.git/**/config.worktree"):
-            self.assertEqual(fs[":workspace_roots"][path], "read")
+        entries = list(fs.items()) + list(fs.get(":workspace_roots", {}).items())
+        globs = {path: access for path, access in entries if any(c in path for c in "*?[]")}
+        self.assertTrue(globs)
+        self.assertEqual({path: "deny" for path in globs}, globs)
+
+    def test_a_path_codex_would_refuse_stops_the_install_before_anything_is_written(self):
+        (self.home / "projects/odd]/.agent-alignment").mkdir(parents=True)
+        code, out = self.run_installer(apply=True)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("~/projects/odd]/.agent-alignment holds * ? [ or ]", out)
+        self.assertFalse((self.etc / "codex/requirements.toml").exists())
+        (self.home / "projects/odd]/.agent-alignment").rmdir()
+        cwd = pathlib.Path(self.tmp.name, "cwd")
+        cwd.mkdir()
+        (cwd / "README.md").write_text("")
+        code, out = self.run_installer(local={"sandbox": {"filesystem": {"denyRead": ["README.md"]}}}, apply=True,
+                                       cwd=cwd)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("README.md is not a full path", out)
+        self.assertFalse((self.etc / "codex/requirements.toml").exists())
+        (self.home / "notes[z-a]").mkdir()
+        code, out = self.run_installer(local={"sandbox": {"filesystem": {"denyRead": ["~/notes[z-a]"]}}}, apply=True)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("~/notes[z-a] holds * ? [ or ]", out)
+        self.assertFalse((self.etc / "codex/requirements.toml").exists())
 
     def test_a_workspace_outside_home_gets_absolute_permission_paths(self):
         outside = pathlib.Path(self.tmp.name, "srv", "projects")
