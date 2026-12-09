@@ -54,9 +54,9 @@ sandbox, with no model involved.
 - The same holds for every repository. Enforcement that needs no model
   backs it: managed settings deny agents' file tools every checkout's
   .git/hooks and .git/config, a submodule's under .git/modules and every
-  config.worktree, the
-  Codex profile makes the same paths read-only, so git inside Codex still
-  runs its hooks, and the managed env pins ANTHROPIC_BASE_URL. The
+  config.worktree, Codex's workspace profile keeps each workspace root's
+  .git read-only, so git inside Codex still runs its hooks, and the
+  managed env pins ANTHROPIC_BASE_URL. The
   provider switches and proxy variables are not pinned.
 
 ## Rejected options
@@ -85,8 +85,9 @@ sandbox, with no model involved.
 
 - swe/user/CLAUDE.md and SECURITY_PROTOCOL.md rule 11 carry the same
   limits.
-- test_install_isolation.py checks the managed denials, the pinned URL and
-  the Codex read-only entries are installed.
+- test_install_isolation.py checks the managed denials and the pinned URL
+  are installed, and that every Codex glob is a denial; Codex refuses to
+  start on any other glob except a read of a whole folder ending in /**.
 - After an install, a new Claude session in a project is refused a Write
   to .git/hooks and an Edit of .git/config; until that has been seen, the
   lock is installed but not shown to work.
