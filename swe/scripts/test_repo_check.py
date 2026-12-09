@@ -144,6 +144,11 @@ class RepoCheckTests(unittest.TestCase):
         found = repo_check.check(wt)
         self.assertIn("scan stopped", [f[0] for f in found])
         self.assertIn(("instructions", "CLAUDE.md", "1 bytes, 0 hidden characters"), found)
+        (wt / "loop-a").symlink_to("loop-b")
+        (wt / "loop-b").symlink_to("loop-a")
+        (wt / ".git").write_text("gitdir: loop-a\n")
+        found = repo_check.check(wt)
+        self.assertIn(("instructions", "CLAUDE.md", "1 bytes, 0 hidden characters"), found)
 
     def test_lists_includes_and_submodule_git_folders(self):
         self.write(".git/config", "[include]\n\tpath = ../tracked.cfg\n[merge \"x\"]\n\tdriver = ./m %A\n")
