@@ -66,9 +66,10 @@ def load(path):
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
         return None, kind_of(path) or "unreadable (%s)" % error.strerror
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None, "not a regular file"
     with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None, "not a regular file"
         return handle.read(READ_LIMIT + 1), None
 
 
@@ -112,8 +113,8 @@ class Scan:
         elif git.is_file():
             data, other = load(git)
             match = re.match(r"gitdir:\s*(.+)", text(data).strip()) if data is not None else None
-            if not match:
-                self.found.append(("git runs", ".git", other or "a .git file with no gitdir line"))
+            if not match or "\0" in match.group(1):
+                self.found.append(("git runs", ".git", other or "a .git file with no usable gitdir line"))
                 return None, None
             own = (self.repo / match.group(1)).resolve()
             if not own.is_dir() or not self.allowed(own, ".git gitdir"):
@@ -125,6 +126,8 @@ class Scan:
             return own, own
         where = "commondir in " + self.label(own)
         data, other = load(pointer)
+        if not other and "\0" in text(data):
+            other = "holds a NUL byte"
         if other:
             self.found.append(("git runs", where, other + "; not read"))
             return own, None
@@ -239,7 +242,7 @@ class Scan:
             return
         try:
             scripts = json.loads(text(data)).get("scripts", {})
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):
             self.found.append(("runs on install", rel, "does not parse"))
             return
         self.found += [("runs on install", rel, "%s: %s" % (k, scripts[k])) for k in INSTALL_SCRIPTS
