@@ -278,6 +278,15 @@ if codex.exists():
             continue
         reads.append(p if real == os.path.normpath(q) else real)
     reads = list(dict.fromkeys(reads))
+    # Codex refuses to start on a profile path that is relative, or that is set to read and holds a pattern
+    # character, so stop before writing one.
+    for p in reads + denies:
+        if not p.startswith(("/", "~/")):
+            stop("%s is not a full path, and Codex refuses a relative one; give it from / or ~/, then rerun" % p)
+    for p in reads:
+        if any(c in p for c in "*?[]"):
+            stop("%s holds * ? [ or ], which Codex reads as a pattern and accepts only as a denial; rename the "
+                 "folder or add it to ~/.config/agent-alignment/skip, then rerun" % p)
     if skipped:
         notes.append("note: the Codex profile leaves out " + "; ".join(skipped))
 

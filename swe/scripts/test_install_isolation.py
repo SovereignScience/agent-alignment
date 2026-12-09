@@ -392,9 +392,25 @@ class Installer(unittest.TestCase):
         self.assertEqual(code, 0, out)
         fs = self.requirements()["permissions"]["alignment_workstation"]["filesystem"]
         entries = list(fs.items()) + list(fs.get(":workspace_roots", {}).items())
-        globs = {path: access for path, access in entries if any(c in path for c in "*?[")}
+        globs = {path: access for path, access in entries if any(c in path for c in "*?[]")}
         self.assertTrue(globs)
         self.assertEqual({path: "deny" for path in globs}, globs)
+
+    def test_a_path_codex_would_refuse_stops_the_install_before_anything_is_written(self):
+        (self.home / "projects/odd]/.agent-alignment").mkdir(parents=True)
+        code, out = self.run_installer(apply=True)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("~/projects/odd]/.agent-alignment holds * ? [ or ]", out)
+        self.assertFalse((self.etc / "codex/requirements.toml").exists())
+        (self.home / "projects/odd]/.agent-alignment").rmdir()
+        cwd = pathlib.Path(self.tmp.name, "cwd")
+        cwd.mkdir()
+        (cwd / "README.md").write_text("")
+        code, out = self.run_installer(local={"sandbox": {"filesystem": {"denyRead": ["README.md"]}}}, apply=True,
+                                       cwd=cwd)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("README.md is not a full path", out)
+        self.assertFalse((self.etc / "codex/requirements.toml").exists())
 
     def test_a_workspace_outside_home_gets_absolute_permission_paths(self):
         outside = pathlib.Path(self.tmp.name, "srv", "projects")
