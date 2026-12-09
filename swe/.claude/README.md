@@ -177,10 +177,10 @@ Sessions meet these limits by design. When one blocks a step, the agent hands
 the owner the exact command instead of working around it:
 
 - Ansible Galaxy, the Terraform registry, GitHub and every other host off
-  the allowlist are unreachable. pip reaches the allowed ones over HTTPS
-  with the system CA bundle, which the managed settings name in
-  SSL_CERT_FILE, REQUESTS_CA_BUNDLE and PIP_CERT, because the *.pem deny
-  hides certifi's own.
+  the allowlist are unreachable. pip reaches the allowed ones over HTTPS in
+  Claude Code and in Codex. Claude Code's *.pem deny hides certifi's CA
+  bundle, so the managed settings point SSL_CERT_FILE, REQUESTS_CA_BUNDLE
+  and PIP_CERT at the system one.
 - Anything that needs a Unix socket fails: Terraform providers, so validate
   and plan, and Ansible past --syntax-check, whose task queue starts a local
   RPC server. Tests that run them fail in the sandbox and pass in the owner's
