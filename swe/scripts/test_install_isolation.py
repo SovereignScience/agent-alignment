@@ -411,6 +411,11 @@ class Installer(unittest.TestCase):
         self.assertNotEqual(code, 0, out)
         self.assertIn("README.md is not a full path", out)
         self.assertFalse((self.etc / "codex/requirements.toml").exists())
+        (self.home / "notes[z-a]").mkdir()
+        code, out = self.run_installer(local={"sandbox": {"filesystem": {"denyRead": ["~/notes[z-a]"]}}}, apply=True)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("~/notes[z-a] holds * ? [ or ]", out)
+        self.assertFalse((self.etc / "codex/requirements.toml").exists())
 
     def test_a_workspace_outside_home_gets_absolute_permission_paths(self):
         outside = pathlib.Path(self.tmp.name, "srv", "projects")
