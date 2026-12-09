@@ -117,6 +117,23 @@ class RepoCheckTests(unittest.TestCase):
         self.assertIn(("git runs", ".git/config", "symbolic link to %s; not read" % (outside / "secrets" / "token.txt")),
                       found)
 
+    def test_malformed_files_are_reported_and_the_scan_goes_on(self):
+        (self.repo / ".git" / "config").mkdir()
+        self.write(".git/hooks/pre-commit", "a")
+        self.write("package.json", "[" * 100000)
+        self.write("CLAUDE.md", "x")
+        found = repo_check.check(self.repo)
+        self.assertIn(("git runs", ".git/config", "not a regular file; not read"), found)
+        self.assertIn(("git hook", ".git/hooks/pre-commit", ""), found)
+        self.assertIn(("runs on install", "package.json", "does not parse"), found)
+        wt = Path(self.tmp.name, "wt")
+        wt.mkdir()
+        (wt / ".git").write_text("gitdir: ../repo/.git\0x\n")
+        (wt / "CLAUDE.md").write_text("x")
+        found = repo_check.check(wt)
+        self.assertIn(("git runs", ".git", "a .git file with no usable gitdir line"), found)
+        self.assertIn(("instructions", "CLAUDE.md", "1 bytes, 0 hidden characters"), found)
+
     def test_lists_includes_and_submodule_git_folders(self):
         self.write(".git/config", "[include]\n\tpath = ../tracked.cfg\n[merge \"x\"]\n\tdriver = ./m %A\n")
         self.write(".git/modules/lib/config", "[core]\n\tfsmonitor = ./watch\n")
