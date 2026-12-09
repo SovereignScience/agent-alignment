@@ -133,6 +133,17 @@ class RepoCheckTests(unittest.TestCase):
         found = repo_check.check(wt)
         self.assertIn(("git runs", ".git", "a .git file with no usable gitdir line"), found)
         self.assertIn(("instructions", "CLAUDE.md", "1 bytes, 0 hidden characters"), found)
+        (self.repo / ".git" / "config").rmdir()
+        (self.repo / ".git" / "worktrees" / "w").mkdir(parents=True)
+        (self.repo / ".git" / "worktrees" / "w" / "commondir").write_text("../..\0x\n")
+        (wt / ".git").write_text("gitdir: %s\n" % (self.repo / ".git" / "worktrees" / "w"))
+        found = repo_check.check(wt, follow_outside=True)
+        self.assertIn(("git runs", "commondir in %s" % os.path.realpath(self.repo / ".git" / "worktrees" / "w"),
+                       "holds a NUL byte; not read"), found)
+        (wt / ".git").write_text("gitdir: %s\n" % ("a" * 300))
+        found = repo_check.check(wt)
+        self.assertIn("scan stopped", [f[0] for f in found])
+        self.assertIn(("instructions", "CLAUDE.md", "1 bytes, 0 hidden characters"), found)
 
     def test_lists_includes_and_submodule_git_folders(self):
         self.write(".git/config", "[include]\n\tpath = ../tracked.cfg\n[merge \"x\"]\n\tdriver = ./m %A\n")

@@ -251,8 +251,13 @@ class Scan:
 
 def check(repo, follow_outside=False):
     scan = Scan(repo, follow_outside)
-    scan.tree()
-    scan.git()
+    for step in (scan.tree, scan.git):
+        # A path the repository chose can still be unusable, such as a name too long for the system; say so
+        # and keep what was found, so a hostile repository cannot hide the list by breaking the scan.
+        try:
+            step()
+        except (OSError, ValueError, RecursionError) as error:
+            scan.found.append(("scan stopped", step.__name__, "%s: %s" % (type(error).__name__, error)))
     return list(dict.fromkeys(scan.found))
 
 
