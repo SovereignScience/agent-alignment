@@ -25,7 +25,7 @@ class Quiet(wsgiref.simple_server.WSGIRequestHandler):
 class Server(wsgiref.simple_server.WSGIServer):
     def handle_error(self, request, client_address):
         # A client that drops the connection, as git does when it refuses the certificate, is what some tests expect.
-        if not isinstance(sys.exc_info()[1], ConnectionError):
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
             super().handle_error(request, client_address)
 
 
