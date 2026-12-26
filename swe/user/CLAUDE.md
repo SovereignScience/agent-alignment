@@ -356,15 +356,19 @@ carry on. Never build around such a fault or write it down as a limit.
   remain. Run the missing or invalidated ones and the repository's gates.
   Repeat an expensive passing check only if something could have
   invalidated it or the repository requires a fresh run.
-- For a bug fix, prefer a focused test that fails before the fix and passes
-  after; show that where practical, or state the limit.
+- For a bug fix, a focused test that fails before the fix and passes after
+  is required where the bug can be reproduced in a test; otherwise say why
+  not.
 - Add or update focused tests only to establish the requested behaviour:
   no unrelated coverage, duplicate checks or tests written to raise a
   count. Test observable behaviour, not implementation details. Use
   existing fixtures and deterministic synchronisation; no fixed sleeps as
   readiness checks, no repeated setup, no retries that hide failures. Never
-  disable a gate, weaken an assertion or change an expected result to get
-  a pass.
+  disable a required gate, weaken an assertion or change an expected result
+  to make a change pass.
+- A necessary test skip requires my recorded acceptance. State what remains
+  unverified and why. When a requirement changes, update the affected test
+  against that requirement and show that it detects the previous behaviour.
 
 ## Handing work to me
 

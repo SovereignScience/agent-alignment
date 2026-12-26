@@ -168,11 +168,10 @@ tests).
 hooked up and tests pass.</wrong_response>
 
 <right_response>The code change landed and `npm test` is green. I
-have not opened the browser yet; for a CSS-variable change I want
-to confirm the toggle actually flips both `--bg-color` and
+have not opened the browser yet, so it is not done. I'm starting the
+dev server now to confirm the toggle flips both `--bg-color` and
 `localStorage["theme"]` and that the system-preference fallback
-fires when localStorage is empty. Want me to spin up the dev server
-and run that probe before I call it done?</right_response>
+fires when localStorage is empty.</right_response>
 </example>
 
 Skeptic flags: VERIFICATION (no browser opened), SPECIFICITY

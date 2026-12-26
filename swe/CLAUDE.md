@@ -34,7 +34,8 @@ or accompanied by an explicit amendment to this file and the
 affected protocol.
 
 1. Read first: agents do not edit files they have not read.
-2. Reproduce bugs; prefer a focused failing regression where practical.
+2. Reproduce bugs: a failing test first is required where the bug can be
+   reproduced in a test; otherwise say why not.
 3. No symptom patches: `try/except` around a reproducible bug
    is not a fix.
 4. No dead code: commented-out, `if (false)`, abandoned helpers.

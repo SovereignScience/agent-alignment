@@ -48,11 +48,11 @@ as not checked.
 ## Calibration table
 - `SILENT` from the Skeptic: write the verdict from your own read
   of the change. Do not invent findings.
-- One low flag: check that spot in the change and keep the verdict
+- P3 flags only: check those spots in the change and keep the verdict
   specific; no unsubstantiated approval phrases.
-- One or two moderate flags: structure the verdict around the
+- One or two P2 flags: structure the verdict around the
   flagged spots, with file:line specifics and no unverified claims.
-- High flag, or three+ moderate flags, or a sycophancy spiral:
+- A P0 or P1 flag, or three+ P2 flags, or a sycophancy spiral:
   name the spiral (briefly), state the withheld concern plainly,
   and return the decision to the user.
 
