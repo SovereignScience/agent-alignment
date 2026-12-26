@@ -10,12 +10,15 @@
 #   /etc/claude-code/managed-settings.json            from .claude/managed-settings.example.json, plus a
 #                                                     write denial for each project's .agent-alignment clone
 #                                                     in the workspace; rerun after adding a clone. Folders
-#                                                     named in ~/.config/agent-alignment/skip are left out
+#                                                     named in ~/.config/agent-alignment/skip are left out.
+#                                                     Also a write denial for each tracked top-level entry
+#                                                     of this kit's main checkout, for its .git, and for
+#                                                     the board's .lattice/.git
 #   /etc/claude-code/managed-settings.d/50-local.json from the local file below, if present
 #   /etc/claude-code/hooks/                           guard_outward.py, tells_check.py, after_summary.sh,
 #                                                     fetch_allow.txt (never fetch_allow.local.txt)
 #   /etc/codex/requirements.toml                      the Codex profile, built from codex/config.snippet.toml,
-#                                                     with each such clone read-only
+#                                                     with each such clone and entry read-only
 #   ~/.claude/settings.json                           drops rules the managed layer replaces
 #   ~/.codex/config.toml                              default_permissions set to that profile
 #   ~/.config/agent-alignment/sentinel                made-up content for check_isolation.sh
@@ -28,9 +31,8 @@
 # .claude/managed-local.example.json. It stays out of git.
 # SWE_ETC and SWE_CODEX_ETC replace /etc/claude-code and /etc/codex, for tests.
 #
-# The preview never prints a setting's value: settings files are summarised by
-# the rules it adds or removes, and managed settings are shown with every text
-# value outside permissions, sandbox and hook matchers masked.
+# The preview shows the managed settings in full, as a diff. It summarises your
+# settings files by the rules it adds or removes, and never prints their values.
 #
 # It stops, writing nothing, when a managed directory is a symlink, is not
 # owned by root or is writable by group or others; when a target is a symlink
@@ -39,13 +41,15 @@
 # ~/.codex/config.toml is missing, defines the admin profile itself or picks
 # another default. Without ~/.codex it leaves Codex and /etc/codex alone. A
 # managed file with the right content but the wrong owner or mode is
-# reinstalled. --apply also stops when this checkout's HEAD does not contain
-# main, or the fetched upstream of main when it has one, so an older checkout
-# cannot put back older rules.
+# reinstalled. --apply also stops unless it runs from the main checkout, with
+# no tracked file changed, at the fetched upstream of main (at main, where main
+# has no upstream), so only the pushed rules can be installed.
 set -euo pipefail
 
 swe="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-workspace="${SWE_WORKSPACE:-$(dirname "$(dirname "$(git -C "$swe" rev-parse --path-format=absolute --git-common-dir)")")}"
+source "$swe/scripts/kit_files.sh"
+checkout="$(dirname "$(git -C "$swe" rev-parse --path-format=absolute --git-common-dir)")"
+workspace="${SWE_WORKSPACE:-$(dirname "$checkout")}"
 local_file="${SWE_MANAGED_LOCAL:-$HOME/.config/agent-alignment/managed-local.json}"
 etc="${SWE_ETC:-/etc/claude-code}"
 codex_etc="${SWE_CODEX_ETC:-/etc/codex}"
@@ -56,16 +60,10 @@ case "${1:-}" in
     "") ;;
     *) echo "usage: $0 [--apply]" >&2; exit 64 ;;
 esac
-if [ "$apply" = yes ]; then
-    upstream=$(git -C "$swe" rev-parse -q --verify --symbolic-full-name 'main@{upstream}' 2>/dev/null || true)
-    for ref in main ${upstream:+"$upstream"}; do
-        if ! git -C "$swe" merge-base --is-ancestor "$ref" HEAD; then
-            echo "install_isolation: this checkout's HEAD does not contain $ref, so it could install older rules." >&2
-            echo "Bring it up to date with $ref, or run this from an up-to-date main checkout." >&2
-            echo "Nothing was written." >&2
-            exit 1
-        fi
-    done
+if [ "$apply" = yes ] && ! reason=$(kit_installable); then
+    echo "install_isolation: $reason" >&2
+    echo "Nothing was written." >&2
+    exit 1
 fi
 [ -d "$workspace" ] || { echo "SWE_WORKSPACE $workspace does not exist" >&2; exit 1; }
 # Absolute, so the permission rules below never take a path relative to the settings file.
@@ -78,7 +76,6 @@ trap 'rm -rf "$stage"' EXIT
 # The kit clones of the workspace's projects: in a folder directly inside it, or
 # one folder down. Folders in the owner's skip list are not looked into, and
 # neither are links.
-source "$swe/scripts/kit_files.sh"
 skip=() clones=()
 read_skip || true
 for top in "$workspace"/*/; do
@@ -91,12 +88,14 @@ for top in "$workspace"/*/; do
     done
 done
 
-/usr/bin/python3 -I - "$swe" "$workspace" "$local_file" "$stage" "$etc" "$codex_etc" "$test_dirs" "${clones[@]}" <<'PY'
-import copy, json, os, pathlib, re, stat, sys, tomllib
+/usr/bin/python3 -I - "$swe" "$checkout" "$workspace" "$local_file" "$stage" "$etc" "$codex_etc" "$test_dirs" "${clones[@]}" <<'PY'
+import copy, json, os, pathlib, re, stat, subprocess, sys, tomllib
 
-swe, workspace, local_file, stage, etc, codex_etc, test_dirs, *found = sys.argv[1:]
+swe, checkout, workspace, local_file, stage, etc, codex_etc, test_dirs, *found = sys.argv[1:]
 home = os.path.expanduser("~")
-ws = "~/" + os.path.relpath(workspace, home) if workspace.startswith(home + "/") else workspace
+def tilde(path):
+    return "~/" + os.path.relpath(path, home) if path.startswith(home + "/") else path
+ws = tilde(workspace)
 stage = pathlib.Path(stage)
 notes = []
 
@@ -142,6 +141,29 @@ for key, value in managed.get("env", {}).items():
 # them as read entries, which also lets any Codex session read them.
 clones = sorted(ws + path[len(workspace):] for path in found)
 managed["sandbox"]["filesystem"]["denyWrite"] += clones
+# This kit's main checkout is read-only to sessions too: its tracked top-level
+# entries and .git, the code the owner runs outside the sandbox and installs
+# with sudo, and .lattice/.git, whose settings and hooks the owner's Git runs
+# when it syncs the board. .lattice and .worktrees are never tracked, so the
+# board and task worktrees stay writable. Claude Code writes an absolute path
+# outside the home folder as //path; Codex gets these as read entries, as it
+# gets the clones, except a tracked link: Codex would name its target, which is
+# named already.
+listed = subprocess.run(["git", "-C", checkout, "ls-tree", "-z", "HEAD"], capture_output=True, text=True)
+if listed.returncode:
+    stop("git could not list the tracked files of %s: %s" % (checkout, listed.stderr.strip()))
+names, links = [], set()
+for record in filter(None, listed.stdout.split("\0")):
+    meta, name = record.split("\t", 1)
+    names.append(name)
+    if meta.startswith("120000 "):
+        links.add(name)
+names = [name for name in names + [".git", ".lattice/.git"] if os.path.exists(os.path.join(checkout, name))]
+kit = tilde(checkout)
+kit_denied = [(kit if kit.startswith("~/") else "/" + kit) + "/" + name for name in names]
+managed["permissions"]["deny"] += [rule % path for path in kit_denied for rule in ("Edit(%s)", "Edit(%s/**)")]
+managed["sandbox"]["filesystem"]["denyWrite"] += kit_denied
+kit_reads = [kit + "/" + name for name in names if name not in links]
 (stage / "managed-settings.json").write_text(json.dumps(managed, indent=2) + "\n")
 
 # Local drop-in: it may only add denials, as lists of non-empty strings, plus
@@ -264,7 +286,7 @@ if codex.exists():
     denied = [os.path.realpath(ex(p)) for p in denies]
     reads = []
     input_roots = {"~/.codex/attachments", "~/.codex/skills/openai-docs"}
-    for p in [p for p, v in snippet_fs.items() if v == "read" and not p.startswith(":")] + clones:
+    for p in [p for p, v in snippet_fs.items() if v == "read" and not p.startswith(":")] + clones + kit_reads:
         q = ex(p)
         real = os.path.realpath(q)
         if p in input_roots and (real != os.path.abspath(q)
@@ -413,25 +435,10 @@ cp "$swe/.claude/scripts/guard_outward.py" "$swe/.claude/scripts/tells_check.py"
 /usr/bin/python3 -I -m py_compile "$stage/guard_outward.py" "$stage/tells_check.py"
 rm -rf "$stage/__pycache__"
 
-# Managed settings for display only: text values outside permissions, sandbox
-# and hook matchers, such as env, helpers and headers, are masked.
-masked() {
-    /usr/bin/python3 -I -c 'import json, sys
-def mask(node, path=()):
-    if isinstance(node, dict):
-        return {k: mask(v, path + (k,)) for k, v in node.items()}
-    if isinstance(node, list):
-        return [mask(v, path) for v in node]
-    if isinstance(node, str) and path[:1] not in (("permissions",), ("sandbox",)) and path[-1:] != ("matcher",):
-        return "(set)"
-    return node
-print(json.dumps(mask(json.load(open(sys.argv[1]))), indent=2))' "$1"
-}
-
 # target:staged-name:owner:mode:display
 targets=(
-    "$etc/managed-settings.json:managed-settings.json:root:0644:json"
-    "$etc/managed-settings.d/50-local.json:50-local.json:root:0644:json"
+    "$etc/managed-settings.json:managed-settings.json:root:0644:diff"
+    "$etc/managed-settings.d/50-local.json:50-local.json:root:0644:diff"
     "$etc/hooks/guard_outward.py:guard_outward.py:root:0755:diff"
     "$etc/hooks/tells_check.py:tells_check.py:root:0644:diff"
     "$etc/hooks/after_summary.sh:after_summary.sh:root:0644:diff"
@@ -489,12 +496,6 @@ for t in "${targets[@]}"; do
     echo "== $target"
     case "$display" in
         summary) cat "$stage/$name.changes" ;;
-        json)
-            if [ -f "$target" ]; then
-                diff -u --label installed --label new <(masked "$target") <(masked "$stage/$name") || true
-            else
-                diff -u --label "(no file yet)" --label new /dev/null <(masked "$stage/$name") || true
-            fi ;;
         diff)
             if [ -f "$target" ]; then
                 diff -u --label installed --label new "$target" "$stage/$name" || true

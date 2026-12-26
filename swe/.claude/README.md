@@ -307,13 +307,15 @@ swe/scripts/install_isolation.sh --apply   # backs up each file, then installs
 
 Set SWE_WORKSPACE to the folder that holds your checkouts and
 SWE_MANAGED_LOCAL to the local file if it is not at
-~/.config/agent-alignment/managed-local.json. The preview prints rules and
-paths, never a setting's value. It stops, writing nothing, on a symlinked or
+~/.config/agent-alignment/managed-local.json. The preview shows the managed
+settings in full, as a diff, and your user settings and Codex config as a
+summary of the rules it changes. It stops, writing nothing, on a symlinked or
 irregular target, on a managed directory that is a symlink, not owned by root
 or writable by group or others, and on Codex requirements this script did
 not write. Apply backs up each file under a unique name and prints the
-commands that undo it. It refuses a checkout whose HEAD does not contain
-main, or main's fetched upstream.
+commands that undo it. It installs only from the main checkout, with no
+tracked file changed, at main's fetched upstream, or at main where main has
+no upstream.
 
 Restart every session afterwards. In a fresh session of each client, have
 an agent run:

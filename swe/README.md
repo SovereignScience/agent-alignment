@@ -221,7 +221,7 @@ accept one, by changing its status.
 | Preview, then install, the managed layer | `bash scripts/install_isolation.sh`, then `--apply` |
 | Check the boundary from inside the sandbox | `bash scripts/check_isolation.sh --client claude` (or `codex`) |
 | Try this checkout's rules on this machine, then go back | `bash scripts/switch_rules.sh status`, then `apply`, later `revert` |
-| Move a project's kit clone to a signed release, from the top of the project ([what the report, a pass and a refusal look like](LATTICE_ONBOARDING.md#updating-the-kit-in-a-project); [the one-time setup](LATTICE_ONBOARDING.md#getting-the-kit-into-a-project); [how a release is signed](LATTICE_ONBOARDING.md#signing-and-publishing-a-kit-release)) | `bash .agent-alignment/swe/scripts/kit_pull.sh latest`, or a release such as `v1.2.0`; `--report latest` first to see what would change |
+| Move a project's kit clone to a signed release, from the top of the project, with the kit's main checkout as `<agent-alignment>` ([what the report, a pass and a refusal look like](LATTICE_ONBOARDING.md#updating-the-kit-in-a-project); [the one-time setup](LATTICE_ONBOARDING.md#getting-the-kit-into-a-project); [how a release is signed](LATTICE_ONBOARDING.md#signing-and-publishing-a-kit-release)) | `bash <agent-alignment>/swe/scripts/kit_pull.sh latest`, or a release such as `v1.2.0`; `--report latest` first to see what would change |
 | Deprecated, kept for bootstrapping: bring every project in the workspace up to date with the kit, with push checks, agent and command copies, and boards (owner-run, after `apply`; folders named in `~/.config/agent-alignment/skip`, one a line, are left out, and it stops when that file is missing; with `--push` the push check may ask at the terminal) | `bash scripts/update_all.sh --yes --push` |
 | Install the headless browser for screenshots (remove with `apt remove`) | `sudo apt install chromium-headless-shell` |
 | Screenshot or click through a local page, app started in the same command | `python3 scripts/local_browser.py --app '<start command>' http://127.0.0.1:<port>/ shot:page` (`--help` lists the steps) |
@@ -244,7 +244,8 @@ different way.
 | Managed settings and hooks, the Codex profile and rules, your user rules, the Git hooks (push check and privacy check), the kit's agents and slash commands for every project | this machine | `scripts/switch_rules.sh apply` |
 | Board conventions | `.lattice/context.md` | `apply --context <file>` |
 
-From a worktree of the branch you want to try:
+From the kit's main checkout, on main at its pushed commit; `apply`
+refuses anywhere else, so a branch is tried once it has landed:
 
 ```bash
 bash swe/scripts/switch_rules.sh status   # what would change; writes nothing

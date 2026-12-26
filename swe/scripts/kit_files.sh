@@ -1,8 +1,9 @@
 # Sourced by switch_rules.sh, for how a kit agent or slash command looks once
 # installed outside this folder, and by both scripts for the kit's Git hooks
 # and how they are told from another tool's. update_all.sh and
-# install_isolation.sh also take the owner's skip list from here. The caller
-# sets $swe to this kit's swe folder first.
+# install_isolation.sh also take the owner's skip list from here, and
+# install_isolation.sh and switch_rules.sh ask kit_installable before they
+# install. The caller sets $swe to this kit's swe folder first.
 
 # The workspace folders the owner leaves out of every kit script, one name a
 # line. read_skip adds them to the caller's skip array, and fails when there is
@@ -15,6 +16,47 @@ read_skip() {
         line=${line#"${line%%[![:space:]]*}"} && line=${line%"${line##*[![:space:]]}"} && line=${line%/}
         [ -z "$line" ] || skip+=("$line")
     done < "$skip_file"
+}
+
+# Whether this kit may be installed: only from the main checkout, which
+# sessions cannot write, with no tracked file changed, at the fetched upstream
+# of main, or at main where main has no upstream. Prints the reason and fails
+# otherwise; succeeds silently. Each tracked path is compared with HEAD here
+# rather than by git status, which index flags, core.ignoreStat and filters can
+# keep from seeing a change.
+kit_installable() {
+    local root top record meta path want name fix
+    root="$(dirname "$(git -C "$swe" rev-parse --path-format=absolute --git-common-dir)")"
+    top="$(git -C "$swe" rev-parse --show-toplevel)"
+    if [ "$top" != "$root" ]; then
+        echo "$top is a linked worktree; run this from the main checkout, $root"
+        return 1
+    fi
+    while IFS= read -r -d '' record; do
+        meta=${record%%$'\t'*} path=$root/${record#*$'\t'}
+        case ${meta%% *} in
+            160000) continue ;;
+            040000) [ -d "$path" ] && [ ! -L "$path" ] ;;
+            120000) [ -L "$path" ] \
+                && [ "$(printf %s "$(readlink -- "$path")" | git -C "$root" hash-object --stdin)" = "${meta##* }" ] ;;
+            *) [ -f "$path" ] && [ ! -L "$path" ] \
+                && [ "$(git -C "$root" hash-object --no-filters -- "$path")" = "${meta##* }" ] ;;
+        esac || { echo "$path differs from HEAD; commit or drop the change, then rerun"; return 1; }
+    done < <(git -C "$root" ls-tree -r -t -z --full-tree HEAD)
+    wait $! || { echo "git could not list the tracked files of $root, so they cannot be vouched for"; return 1; }
+    if git -C "$root" config --get branch.main.merge >/dev/null; then
+        name="main's fetched upstream" fix="push main, or check out the commit its upstream is at"
+        want="$(git -C "$root" rev-parse -q --verify 'main@{upstream}^{commit}')" \
+            || { echo "main's upstream was never fetched; fetch it, then rerun"; return 1; }
+    else
+        name="main" fix="check out main"
+        want="$(git -C "$root" rev-parse -q --verify 'main^{commit}')" \
+            || { echo "$root has no main branch"; return 1; }
+    fi
+    if [ "$(git -C "$root" rev-parse HEAD)" != "$want" ]; then
+        echo "HEAD is not at $name; $fix, then rerun"
+        return 1
+    fi
 }
 
 kit_mark="The kit's files that this names"

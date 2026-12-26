@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Try this checkout's rules on this machine, then go back. Run it yourself in a
-# terminal, from the checkout you want to try; sessions cannot write these files.
+# terminal; sessions cannot write these files. apply runs only where
+# install_isolation.sh --apply does: the main checkout, with no tracked file
+# changed, at the fetched upstream of main. status and revert run anywhere.
 #
 #   swe/scripts/switch_rules.sh status [--exit-code]      what would change; writes nothing
 #   swe/scripts/switch_rules.sh apply [--context <file>]  save what is installed, then install this checkout
@@ -16,7 +18,7 @@
 #      push check and puts the kit's pre-commit and commit-msg privacy check
 #      beside it, leaving another tool's commit hook alone;
 #   5. with --context, installs that file as this repository's board context;
-#   6. installs every agent and slash command of the kit in the user-level
+#   6. installs every tracked agent and slash command of the kit in the user-level
 #      folders that every project loads, each with a note naming this folder.
 #      A user-level agent or command that is not the kit's is left alone.
 # status --exit-code also answers by exit status, for a script: 0 when apply
@@ -60,8 +62,13 @@ source "$swe/scripts/kit_files.sh"
 for hook in "${kit_hooks[@]}"; do
     files+=("$hooks/$hook")
 done
-# The kit's agents and slash commands, installed where every project loads them.
-kit_sources=("$swe"/.claude/agents/*.md "$swe"/.claude/commands/*.md)
+# The kit's tracked agents and slash commands, installed where every project
+# loads them. A file Git does not track in those folders is never installed.
+listed="$(git -C "$swe" ls-files -- ':(glob).claude/agents/*.md' ':(glob).claude/commands/*.md')"
+kit_sources=()
+while IFS= read -r path; do
+    [ -z "$path" ] || kit_sources+=("$swe/$path")
+done <<<"$listed"
 kit_targets=()
 for source in "${kit_sources[@]}"; do
     kit_targets+=("$HOME/.claude/$(basename "$(dirname "$source")")/$(basename "$source")")
@@ -244,6 +251,7 @@ apply)
     fi
     bash "$swe/scripts/install_isolation.sh" > "$work/preview" 2>&1 \
         || { cat "$work/preview" >&2; die "install_isolation.sh would stop; nothing was written"; }
+    reason=$(kit_installable) || die "$reason; nothing was written"
     snap="$store/$(date -u +%Y%m%dT%H%M%SZ)"
     [ ! -e "$snap" ] || die "snapshot $snap exists; wait a second and rerun"
     mkdir -p "$snap/files"

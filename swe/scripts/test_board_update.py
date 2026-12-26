@@ -11,6 +11,29 @@ HERE = pathlib.Path(__file__).parent
 BASH = shutil.which("bash")
 
 
+def plant_board_git(board, scratch, run_in):
+    """What a session can do with a writable .lattice: move it aside, Git folder and all, put the board's
+    files back and give them a new Git folder whose settings and hooks run a program. Returns the file
+    that program writes to."""
+    marker = pathlib.Path(scratch, "planted-git-ran")
+    hooks = pathlib.Path(scratch, "planted-hooks")
+    hooks.mkdir()
+    program = hooks / "program"
+    program.write_text('#!/bin/sh\necho "$0" >> "%s"\n' % marker)
+    program.chmod(0o755)
+    for hook in ("pre-commit", "post-commit", "pre-push", "post-merge", "reference-transaction"):
+        (hooks / hook).symlink_to(program)
+    moved = board.with_name(".lattice.old")
+    board.rename(moved)
+    shutil.copytree(moved, board, ignore=shutil.ignore_patterns(".git"))
+    run_in(board, "git", "init", "-q", "--initial-branch=main")
+    run_in(board, "git", "add", "-A")
+    run_in(board, "git", "commit", "-q", "-m", "chore(board): start the board")
+    run_in(board, "git", "config", "core.fsmonitor", str(program))
+    run_in(board, "git", "config", "core.hooksPath", str(hooks))
+    return marker
+
+
 @unittest.skipUnless(shutil.which("lattice"), "lattice is not installed")
 class BoardUpdate(unittest.TestCase):
     def setUp(self):
@@ -191,6 +214,27 @@ class BoardUpdate(unittest.TestCase):
         (git / "commondir").unlink()
         self.assertEqual(self.head(self.here / ".lattice"), before)
         self.assertEqual(self.head(self.remote), before)
+
+    def test_a_git_folder_put_in_place_of_the_pinned_one_is_refused_before_git_runs_there(self):
+        marker = plant_board_git(self.here / ".lattice", self.tmp.name, self.run_in)
+        self.task(self.here, "first")
+        pushed = self.head(self.remote)
+        code, out = self.script("board_update.sh", "--apply", cwd=self.here, check=False)
+        self.assertFalse(marker.exists(), marker.exists() and marker.read_text())
+        self.assertEqual(code, 1, out)
+        self.assertIn("/.lattice/.git is not the board Git folder pinned", out)
+        self.assertIn("config --unset lattice-board.gitdir", out)
+        self.assertIn("nothing was done", out)
+        self.assertEqual(self.head(self.remote), pushed)
+
+    def test_a_board_with_no_pin_is_not_synced_without_a_terminal(self):
+        self.run_in(self.here, "git", "config", "--unset", "lattice-board.gitdir")
+        self.task(self.here, "first")
+        before = self.head(self.here / ".lattice")
+        code, out = self.script("board_update.sh", "--apply", cwd=self.here, check=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not pinned as the board's Git folder yet; run this at a terminal", out)
+        self.assertEqual(self.head(self.here / ".lattice"), before)
 
     def test_a_project_without_a_board_is_sent_to_the_setup_command(self):
         bare = self.project("three")

@@ -117,7 +117,8 @@ class KitPull(unittest.TestCase):
 
     def first_run(self, tag, kit=None):
         shutil.rmtree(self.clone)
-        return self.guide_block("clone -q --no-checkout", self.project, **{"<tag>": tag, "<kit>": kit or self.kit})
+        return self.guide_block("clone -q --no-checkout", self.project,
+                                **{"<tag>": tag, "<kit>": kit or self.kit, "<agent-alignment>": SCRIPT.parents[2]})
 
     def fake_gpg(self, setting, name):
         program = self.root / name

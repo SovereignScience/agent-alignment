@@ -53,7 +53,9 @@ class SwitchRules(unittest.TestCase):
         self.context = self.repo / ".lattice/context.md"
         self.context.parent.mkdir()
         self.context.write_text("old context\n")
+        # Committed, since apply installs only from a clean checkout.
         self.template.write_text(self.template.read_text() + "- A rule this checkout adds.\n")
+        self.git("commit", "-q", "-m", "add a rule", "--", "swe/user/CLAUDE.md")
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
@@ -122,6 +124,19 @@ class SwitchRules(unittest.TestCase):
         self.assertEqual((agents / "code-reviewer.md").read_text(), "an older copy\n")
         self.assertFalse((commands / "swe-review.md").exists())
         self.assertEqual((agents / "mine.md").read_text(), "my own agent\n")
+
+    def test_an_untracked_agent_or_command_file_is_not_installed(self):
+        for folder in ("agents", "commands"):
+            (self.repo / "swe/.claude" / folder / "planted.md").write_text("---\nname: planted\n---\nnot the kit's\n")
+        code, out = self.switch("status")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if "planted.md" in line], [])
+        code, out = self.switch("apply")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if "planted.md" in line], [])
+        for folder in ("agents", "commands"):
+            self.assertFalse((self.home / ".claude" / folder / "planted.md").exists())
+        self.assertTrue((self.home / ".claude/agents/debugger.md").exists())
 
     def test_a_kit_agent_renamed_after_an_install_is_replaced_and_revert_still_goes_back(self):
         agents = self.home / ".claude/agents"
@@ -219,14 +234,19 @@ class SwitchRules(unittest.TestCase):
         self.assertNotIn("does not exist", out)
         self.assertNotIn("install_isolation.sh stopped", out)
 
-    def test_rules_installed_from_an_older_template_get_the_merged_changes(self):
-        self.git("add", "swe/user/CLAUDE.md")
-        self.git("commit", "-q", "-m", "merge the new rule into main")
+    def test_a_refused_apply_saves_no_snapshot(self):
+        (self.repo / "swe/README.md").write_text("changed after the commit\n")
+        before = self.rules.read_text()
         code, out = self.switch("apply")
+        self.assertEqual(code, 1, out)
+        self.assertIn("%s/swe/README.md differs from HEAD" % self.repo, out)
+        self.assertIn("nothing was written", out)
+        self.assertEqual(self.snapshots(), [])
+        self.assertEqual(self.rules.read_text(), before)
+        self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
+        code, out = self.switch("status")
         self.assertEqual(code, 0, out)
-        merged = self.rules.read_text()
-        self.assertIn(FILLED, merged)
-        self.assertIn("- A rule this checkout adds.\n", merged)
+        self.assertIn("would merge template changes into", out)
 
     def test_revert_refuses_a_manifest_that_names_another_file(self):
         self.assertEqual(self.switch("apply")[0], 0)

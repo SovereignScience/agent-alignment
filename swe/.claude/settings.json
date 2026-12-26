@@ -490,7 +490,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/guard_outward.py",
+            "command": "/usr/bin/python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/guard_outward.py",
             "timeout": 10,
             "onFailure": "block",
             "statusMessage": "Checking outward-action guard"
@@ -504,7 +504,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/tells_check.py",
+            "command": "/usr/bin/python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/tells_check.py",
             "timeout": 10
           },
           {

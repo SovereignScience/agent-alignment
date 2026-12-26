@@ -141,8 +141,9 @@ runs, and is no longer the way a project gets an update.
   no revocation list.
 - The first clone in a project is checked by hand, because a new clone
   cannot be trusted to check itself.
-- The pull runs a script and Git settings read from the clone, so its
-  checks hold only where sessions cannot write the clone.
+- The pull runs the main checkout's script with Git settings read from
+  the clone, so its checks hold only where sessions cannot write the
+  clone.
 - Files copied into a project earlier, such as Git hooks, are not
   refreshed by a pull.
 - A tag the owner signed in another repository under the same name and

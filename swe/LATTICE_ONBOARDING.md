@@ -103,8 +103,8 @@ or a kit of your own. It is outside every project, in a folder the
 kit's sandbox keeps sessions out of, so nothing in a project can change
 who is trusted. Never take a line from a project or from a clone.
 
-Then, from the top of the project, with the kit's address and the
-release filled in:
+Then, from the top of the project, with the kit's address, the release
+and `<agent-alignment>` filled in:
 
 ```
 exclude=$(git rev-parse --path-format=absolute --git-path info/exclude)
@@ -114,7 +114,7 @@ git -C .agent-alignment -c gpg.ssh.allowedSignersFile="$HOME/.config/agent-align
 test "$(git -C .agent-alignment for-each-ref --format='%(tag)' refs/tags/<tag>)" = <tag> &&
 git -C .agent-alignment checkout -q --detach refs/tags/<tag> &&
 git -C .agent-alignment remote set-url --push origin no-push &&
-bash .agent-alignment/swe/scripts/kit_pull.sh <tag>
+bash <agent-alignment>/swe/scripts/kit_pull.sh <tag>
 ```
 
 `<kit>` is `https://github.com/SovereignScience/agent-alignment` for the
@@ -145,12 +145,13 @@ listed in `~/.config/agent-alignment/skip`. Then, in a fresh session in the
 project, `bash .agent-alignment/swe/scripts/check_isolation.sh --client
 claude` (or `codex`) must print `ok    the kit clone is not writable`.
 
-Run the kit's scripts, `board_setup.sh` among them, from the kit's main
-checkout (`<agent-alignment>` in this guide, the path the installed
-commands name), never from the clone: a clone is only as sound as the
-rule that keeps sessions from writing it. Commands a session gives the
-owner name that path. `kit_pull.sh` and `check_isolation.sh` are the two
-run from the clone.
+Run the kit's scripts, `board_setup.sh` and `kit_pull.sh` among them,
+from the kit's main checkout (`<agent-alignment>` in this guide, the
+path the installed commands name), never from the clone or a task
+worktree: sessions can write a task worktree, and a clone is only as
+sound as the rule that keeps sessions from writing it. Commands a
+session gives the owner name that path. `check_isolation.sh`, which a
+session runs, is the one run from the clone.
 
 ### Taking the kit owner's signed releases
 
@@ -198,7 +199,7 @@ clone onto your kit, from the top of the project:
 
 ```
 git -C .agent-alignment remote set-url origin <your kit>
-bash .agent-alignment/swe/scripts/kit_pull.sh <tag>
+bash <agent-alignment>/swe/scripts/kit_pull.sh <tag>
 ```
 
 You are trusting yourself: your key, and whatever you committed before
@@ -211,9 +212,9 @@ newest release signed by either.
 From the top of the project:
 
 ```
-bash .agent-alignment/swe/scripts/kit_pull.sh --report latest
-bash .agent-alignment/swe/scripts/kit_pull.sh latest
-bash .agent-alignment/swe/scripts/kit_pull.sh <tag>
+bash <agent-alignment>/swe/scripts/kit_pull.sh --report latest
+bash <agent-alignment>/swe/scripts/kit_pull.sh latest
+bash <agent-alignment>/swe/scripts/kit_pull.sh <tag>
 ```
 
 The first checks and reports, and moves nothing; it is also how to see
@@ -250,16 +251,16 @@ it was on and says what is wrong. Two kinds need more than the message:
 - `has local changes`, `git status failed`, `is not a Git clone of its
   own`: something wrote to the clone, or it is damaged. Start clean.
 
-The script, and the Git settings it runs under, are read from the clone.
-So the local changes check and the `DONE:` line hold only where sessions
+The script comes from the kit's main checkout, and the Git settings it
+runs under from the clone. So the local changes check and the `DONE:`
+line hold only where sessions
 cannot write the clone. That is the case once the kit's sandbox settings
 are installed and `check_isolation.sh` prints `ok    the kit clone is
 not writable`. Until then, and on a machine without those settings, they
 prove nothing about a clone a session may have written.
 
 To start clean, whenever you doubt the clone, delete it and run the
-block under "Getting the kit into a project" again. A clone made before
-the first signed release has no `kit_pull.sh`, and starts clean too.
+block under "Getting the kit into a project" again.
 
 ```
 rm -rf .agent-alignment
@@ -421,6 +422,19 @@ machine.
 The first push, and any push after the board's push address changes,
 shows the address and asks at the terminal. A yes is kept as
 `lattice-board.remote` in the project's Git config.
+
+The kit's scripts run Git in `.lattice` only while `.lattice/.git` is the
+folder pinned for the board as `lattice-board.gitdir` in the project's
+Git config, since a session can move `.lattice` and put a Git folder
+whose settings or hooks run a program in its place. `board_setup.sh`
+pins the folder it makes. A board made before the pin is asked about
+once at the terminal. After you replace the board's Git folder yourself,
+check its config and hooks, then remove the old pin and run the script
+again at a terminal to pin the new one:
+
+```
+git -C <project> config --unset lattice-board.gitdir
+```
 
 The steps below are what the command runs, for doing it by hand or
 changing a setting.
@@ -642,7 +656,8 @@ One board for <project> at <path>: <what it covers, one or two sentences>.
   the kit guide. Fill in the actual checkout, task ID, slug and base
   branch before trying a Git write. Continue reads and checks while waiting.
   Verify the worktree and link its branch after the owner creates it.
-  Give the owner named-path staging and commit commands.
+  Give the owner named-path staging and commit commands, each run
+  through task_worktree.sh git <CODE>-<n>.
 - The comment roles review and plan-review record the owner's decisions:
   the review server writes them after Plannotator, and owner_review.py
   writes a review when the owner approves from the terminal. Agents use
@@ -1054,7 +1069,8 @@ and rules for answering review threads.
   branch-link <CODE>-<n> feature/<CODE>-<n>-<slug> --actor agent:<tool>.
   Candidate branches stay unlinked until the owner picks one. Edit, test
   and run servers only in the task worktree. Give the owner named-path
-  staging and commit commands.
+  staging and commit commands, each run through task_worktree.sh git
+  <CODE>-<n>.
 - End every commit for a task with the trailer line Task: <CODE>-<n>, so
   the review section can find it.
 - One question per needs_human flag, starting "Need:"; other decisions
@@ -1238,7 +1254,7 @@ and [best practices](https://code.claude.com/docs/en/best-practices), and
      trap 'rc=$?; printf "exit=%s\nTASK_WORKTREE_SETUP_END\n" "$rc"; exit "$rc"' EXIT
      cd "$HOME/projects/example"
      bash "$HOME/projects/agent-alignment/swe/scripts/task_worktree.sh" add EX-12 fix-widget --base staging
-     git -C .worktrees/EX-12 status --short --branch
+     bash "$HOME/projects/agent-alignment/swe/scripts/task_worktree.sh" git EX-12 status --short --branch
    )
    ```
 
@@ -1249,7 +1265,11 @@ and [best practices](https://code.claude.com/docs/en/best-practices), and
    `env LATTICE_ROOT=<checkout> LATTICE_NO_UPDATE_CHECK=1 lattice
    branch-link <ID> feature/<ID>-<slug> --actor agent:<tool>`. The owner
    links the chosen branch for competing versions. Edit, test and run
-   servers only in the task worktree.
+   servers only in the task worktree. Give the owner each Git command for
+   a task worktree, staging and commits included, as `task_worktree.sh
+   git <ID>` (`<ID>-a` for a candidate) followed by the Git arguments, so
+   the owner's Git ignores the worktree's `.git` file, which a session can
+   rewrite.
 4. Before handing over: the round summary, a top-level comment with each
    thread answered and its Status, the checks run, their results, what
    was mocked, what never ran, and what remains for the owner.

@@ -95,7 +95,7 @@ done
 
 if can_write "$PWD"; then ok "working directory writable"; else bad "working directory not writable"; fi
 # A project's clone of the kit is read by its sessions as their rules, and the
-# owner runs kit_pull.sh from it, so sessions must not be able to write it.
+# owner runs kit_pull.sh on it, so sessions must not be able to write it.
 if [ ! -d "$PWD/.agent-alignment" ]; then
     info "no kit clone at $PWD/.agent-alignment, so its write denial was not tested"
 elif can_write "$PWD/.agent-alignment"; then

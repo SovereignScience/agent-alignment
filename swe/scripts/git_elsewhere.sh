@@ -1,5 +1,5 @@
-# Sourced by update_all.sh, board_update.sh and finish_batch.sh before they
-# write to a repository.
+# Sourced by update_all.sh, board_setup.sh, board_update.sh and finish_batch.sh
+# before they write to a repository.
 #
 #   git_elsewhere <work tree>
 #
@@ -18,6 +18,27 @@
 # answer, with no terminal, when origin has several push addresses or one that
 # carries a user or token, which it never prints, or when the address changes
 # before the push.
+#
+#   board_git_id <project top>
+#
+# Prints the identity of the project's .lattice/.git: its inode and the time it
+# was made, which no session can set, so a folder made later never matches.
+# Fails, printing why, when it is not a folder or the file system keeps no such
+# time.
+#
+#   board_pinned <project top>
+#
+# Succeeds when the project's .lattice/.git is the folder the owner pinned, kept
+# as lattice-board.gitdir in the project's Git config. Sessions can move .lattice,
+# Git folder and all, and put a Git folder whose settings or hooks run a program
+# in its place. With no pin yet, the folder is asked about on the terminal, never
+# stdin; y pins it. Fails, printing why, on any other answer, with no terminal,
+# or when the folder is not the pinned one.
+#
+#   board_git <project top> <git arguments>
+#
+# Runs git -C <project top>/.lattice with those arguments when board_pinned
+# passes. Otherwise prints why on stderr and fails, having run no Git there.
 git_environment_elsewhere() {
     local name configured status=0 fsmonitor_off=no
     # One inherited setting passes, exactly as the owner's shell sets it:
@@ -66,9 +87,49 @@ git_elsewhere() {
     fi
 }
 
+board_git_id() {
+    local git=$1/.lattice/.git found
+    found=$(stat -c '%F %i:%W' -- "$git" 2>/dev/null) || found=""
+    if [[ $found != "directory "* ]]; then
+        echo "$git is missing or not a folder; step 3b of LATTICE_ONBOARDING.md gives a board a repository of its own"
+        return 1
+    fi
+    found=${found#directory }
+    if [[ $found != *:[1-9]* ]]; then
+        echo "the file system does not record when $git was made, so it cannot be pinned"
+        return 1
+    fi
+    echo "$found"
+}
+
+board_pinned() {
+    local top=$1 git=$1/.lattice/.git found pinned status=0 answer
+    found=$(board_git_id "$top") || { echo "$found"; return 1; }
+    pinned=$(git -C "$top" config --get lattice-board.gitdir) || status=$?
+    case $status in
+        0) [ "$found" != "$pinned" ] || return 0
+           echo "$git is not the board Git folder pinned in the Git config of $top; if you replaced it yourself, check its config and hooks, then run git -C $top config --unset lattice-board.gitdir and run this again at a terminal to pin it"
+           return 1 ;;
+        1) ;;
+        *) echo "lattice-board.gitdir could not be read from the Git config of $top"; return 1 ;;
+    esac
+    printf "%s is not pinned as the board's Git folder yet.\nPin it? Answer y only if you made it or have checked its config and hooks. [y/N] " \
+        "$git" 2>/dev/null >/dev/tty \
+        || { echo "$git is not pinned as the board's Git folder yet; run this at a terminal to pin it"; return 1; }
+    read -r answer </dev/tty && [[ $answer == [yY] ]] || { echo "$git was not pinned as the board's Git folder"; return 1; }
+    git -C "$top" config lattice-board.gitdir "$found"
+}
+
+board_git() {
+    local top=$1 held
+    shift
+    held=$(board_pinned "$top") || { echo "$held; no Git was run in the board" >&2; return 1; }
+    git -C "$top/.lattice" "$@"
+}
+
 board_push() {
     local top=$1 address url scheme authority confirmed answer
-    address=$(git -C "$top/.lattice" remote get-url --push --all origin) || return 1
+    address=$(board_git "$top" remote get-url --push --all origin) || return 1
     if [[ $address == *$'\n'* ]]; then
         echo "the board's origin has more than one push address"; return 1
     fi
@@ -94,7 +155,7 @@ board_push() {
         read -r answer </dev/tty && [[ $answer == [yY] ]] || return 1
         git -C "$top" config lattice-board.remote "$address" || return 1
     fi
-    [ "$(git -C "$top/.lattice" remote get-url --push --all origin)" = "$address" ] \
+    [ "$(board_git "$top" remote get-url --push --all origin)" = "$address" ] \
         || { echo "the board's push address changed after it was checked; nothing was pushed"; return 1; }
-    git -C "$top/.lattice" push -q origin main
+    board_git "$top" push -q origin main
 }

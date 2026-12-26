@@ -53,10 +53,13 @@ class TaskWorktree(unittest.TestCase):
         self.assertEqual(heads, {self.git("rev-parse", "main")})
         self.assertFalse(self.tree("AA-7").exists())
         self.assertIn("Link only the branch you pick", out)
+        self.assertEqual(self.run_script("git", "AA-7-b", "branch", "--show-current"),
+                         (0, "feature/AA-7-fix-empty-input-b\n"))
 
     def test_bad_input_is_refused_before_anything_is_made(self):
         for args in (("add", "aa-7", "x"), ("add", "AA-7", "Bad Slug"), ("add", "AA-7", "x", "--candidates", "4"),
-                     ("add", "AA-7", "x", "--base", "missing"), ("remove", "AA-7"), ("prune", "AA-7")):
+                     ("add", "AA-7", "x", "--base", "missing"), ("add", "AA-7-a", "x"), ("remove", "AA-7"),
+                     ("prune", "AA-7"), ("git", "AA-7", "status"), ("git", "AA-7")):
             with self.subTest(args=args):
                 code, _ = self.run_script(*args)
                 self.assertNotEqual(code, 0)
@@ -114,6 +117,43 @@ class TaskWorktree(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("not a branch of AA-8", out)
         self.assertIn("feature/AA-9-y", self.git("branch", "--format=%(refname:short)").split())
+
+    def test_owner_git_never_follows_the_worktree_s_git_file(self):
+        # A session can rewrite a worktree's .git file to name a Git folder whose settings run a program.
+        self.run_script("add", "AA-7", "x")
+        marker = pathlib.Path(self.tmp.name, "planted-ran")
+        planted = pathlib.Path(self.tmp.name, "planted")
+        self.git("init", "-q", str(planted))
+        hook = planted / "hooks/pre-commit"
+        hook.parent.mkdir()
+        hook.write_text("#!/bin/sh\ntouch '%s'\n" % marker)
+        hook.chmod(0o755)
+        for key, value in (("core.hooksPath", hook.parent), ("core.fsmonitor", hook),
+                           ("user.name", "Planted"), ("user.email", "planted@example.com")):
+            self.git("config", key, str(value), cwd=planted)
+        (self.tree("AA-7") / ".git").write_text("gitdir: %s\n" % (planted / ".git"))
+        self.git("commit", "-q", "--allow-empty", "-m", "followed", cwd=self.tree("AA-7"))
+        self.assertTrue(marker.exists(), "the planted Git folder does not run its program when followed")
+        marker.unlink()
+
+        code, out = self.run_script("git", "AA-7", "commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.git("log", "-1", "--format=%s", "feature/AA-7-x"), "x")
+        code, out = self.run_script("remove", "AA-7")
+        self.assertEqual(code, 0, out)
+        self.assertIn("not merged into main", out)
+        self.assertFalse(marker.exists(), out)
+
+    def test_owner_git_refuses_a_folder_git_did_not_make(self):
+        self.run_script("add", "AA-8", "x")
+        self.tree("AA-9").mkdir()
+        shutil.rmtree(self.tree("AA-8"))
+        self.tree("AA-8").symlink_to(self.repo)
+        for name, reason in (("AA-9", "no Git folder"), ("AA-8", "a link")):
+            with self.subTest(name=name):
+                code, out = self.run_script("git", name, "status")
+                self.assertEqual(code, 1, out)
+                self.assertIn(reason, out)
 
 
 if __name__ == "__main__":

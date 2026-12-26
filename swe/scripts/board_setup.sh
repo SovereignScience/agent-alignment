@@ -23,15 +23,17 @@
 # that address; anything else stops the script.
 #
 # It changes no tracked file, sets git config lattice-review.base when the
-# branch is not main, and refuses a project that already has .lattice.
+# branch is not main, pins the board's Git folder as lattice-board.gitdir
+# (git_elsewhere.sh), and refuses a project that already has .lattice.
 set -euo pipefail
 
 die() { echo "board_setup: $*" >&2; exit 1; }
-# Pushes for origin in repository $1 must go to --remote and nowhere else.
+# The Git command after $1 must send pushes for origin to --remote and nowhere
+# else; $1 says what was left as it was.
 same_push() {
-    pushes=$(git -C "$1" remote get-url --push --all origin)
+    pushes=$("${@:2}" remote get-url --push --all origin)
     [ "$pushes" = "$remote" ] || die "your Git settings send pushes for $remote to $(printf '%s' "$pushes" |
-        tr '\n' ' ' | sed -E 's#//[^/@]*@#//<user>@#g'); $2"
+        tr '\n' ' ' | sed -E 's#//[^/@]*@#//<user>@#g'); $1"
 }
 
 actor="human:${USER:-owner}" remote=""
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
 done
 [[ $actor == human:?* ]] || die "--actor is a person, human:<name>, not $actor"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/git_elsewhere.sh"
 guide="$(dirname "$here")/LATTICE_ONBOARDING.md"
 [ -f "$guide" ] || die "the onboarding guide is not at $guide"
 command -v lattice >/dev/null || die "lattice is not on PATH"
@@ -69,7 +72,7 @@ if [ -n "$remote" ]; then
     trap 'rm -rf "$tmp"' EXIT
     git init -q "$tmp/probe"
     git -C "$tmp/probe" remote add origin "$remote"
-    same_push "$tmp/probe" "nothing was changed"
+    same_push "nothing was changed" git -C "$tmp/probe"
     if git ls-remote --exit-code "$remote" refs/heads/main >/dev/null 2>&1; then
         restore=yes
     elif [ $? -ne 2 ]; then
@@ -149,14 +152,19 @@ with open(".lattice/context.md", "w") as out:
     out.write(template)
 PY
     git init -q --initial-branch=main .lattice
+fi
+# This run made the board's Git folder, so it is pinned without asking.
+pin=$(board_git_id "$PWD") || die "$pin"
+git config lattice-board.gitdir "$pin"
+if [ "$restore" = no ]; then
     for path in events tasks plans artifacts notes archive ids.json config.json context.md .gitignore; do
-        if [ -e ".lattice/$path" ]; then git -C .lattice add -- "$path"; fi
+        if [ -e ".lattice/$path" ]; then board_git "$PWD" add -- "$path"; fi
     done
-    git -C .lattice commit -q -m "chore(board): start the board"
+    board_git "$PWD" commit -q -m "chore(board): start the board"
     if [ -n "$remote" ]; then
-        git -C .lattice remote add origin "$remote"
-        same_push .lattice "nothing was pushed; the board is committed here"
-        git -C .lattice push -q -u origin main || die "the push to $remote failed; the board is committed here"
+        board_git "$PWD" remote add origin "$remote"
+        same_push "nothing was pushed; the board is committed here" board_git "$PWD"
+        board_git "$PWD" push -q -u origin main || die "the push to $remote failed; the board is committed here"
     fi
 fi
 

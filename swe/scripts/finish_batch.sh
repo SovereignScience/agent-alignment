@@ -62,14 +62,15 @@ for project in "${projects[@]}"; do
     [ -f "$project/.lattice/config.json" ] || stop "$project has no board"
 done
 
-board() { git -C "$root/.lattice" "$@"; }
+board() { board_git "$root" "$@"; }
 board_sync() {
     [ -f "$root/.lattice/config.json" ] || stop "there is no board at $root"
+    local held path
+    held=$(board_pinned "$root") || stop "$held; nothing was done to the board"
     [ -z "$(board rev-parse --show-cdup 2>/dev/null || echo none)" ] || stop "the board at $root has no repository of its own"
     git -C "$root" check-ignore -q .lattice/config.json || stop "source Git can still see the board at $root"
     [ "$(board branch --show-current)" = main ] || stop "the board at $root is not on its main branch"
     ! board rev-parse -q --verify MERGE_HEAD >/dev/null || stop "a merge is in progress in the board at $root"
-    local path
     for path in events tasks plans artifacts notes archive ids.json config.json context.md; do
         if [ -e "$root/.lattice/$path" ]; then board add -- "$path"; fi
     done
