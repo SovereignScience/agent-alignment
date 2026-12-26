@@ -174,7 +174,8 @@
         "sum.golang.org",
         "deb.debian.org",
         "cdn.playwright.dev",
-        "playwright.download.prss.microsoft.com"
+        "playwright.download.prss.microsoft.com",
+        "downloads.openwrt.org"
       ],
       "strictAllowlist": true,
       "allowManagedDomainsOnly": true
