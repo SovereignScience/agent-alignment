@@ -19,8 +19,18 @@
 # carries a user or token, which it never prints, or when the address changes
 # before the push.
 git_environment_elsewhere() {
-    local name configured status=0
+    local name configured status=0 fsmonitor_off=no
+    # One inherited setting passes, exactly as the owner's shell sets it:
+    # core.fsmonitor=false, which only stops Git running a monitor program
+    # named in a repository's own config. It stays set for every Git command.
+    if [ "${GIT_CONFIG_COUNT-}" = 1 ] && [ "${GIT_CONFIG_KEY_0-}" = core.fsmonitor ] \
+            && [ "${GIT_CONFIG_VALUE_0-}" = false ]; then
+        fsmonitor_off=yes
+    fi
     for name in "${!GIT_@}"; do
+        if [ "$fsmonitor_off" = yes ]; then
+            case $name in GIT_CONFIG_COUNT|GIT_CONFIG_KEY_0|GIT_CONFIG_VALUE_0) continue ;; esac
+        fi
         case $name in
             GIT_DIR|GIT_COMMON_DIR|GIT_WORK_TREE|GIT_IMPLICIT_WORK_TREE|GIT_INDEX_FILE|\
             GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_GRAFT_FILE|\
