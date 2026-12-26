@@ -248,7 +248,7 @@ From the kit's main checkout, on main at its pushed commit; `apply`
 refuses anywhere else, so a branch is tried once it has landed:
 
 ```bash
-bash swe/scripts/switch_rules.sh status   # what would change; writes nothing
+bash swe/scripts/switch_rules.sh status   # what would change; changes none of it
 bash swe/scripts/switch_rules.sh apply    # saves what is installed, then installs
 # restart every Claude Code and Codex session, then test
 bash swe/scripts/switch_rules.sh revert   # puts the saved state back

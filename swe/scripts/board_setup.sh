@@ -47,6 +47,7 @@ done
 [[ $actor == human:?* ]] || die "--actor is a person, human:<name>, not $actor"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/git_elsewhere.sh"
+if held=$(git_environment_elsewhere); then die "$held; nothing was done"; fi
 guide="$(dirname "$here")/LATTICE_ONBOARDING.md"
 [ -f "$guide" ] || die "the onboarding guide is not at $guide"
 command -v lattice >/dev/null || die "lattice is not on PATH"
@@ -106,7 +107,7 @@ if [ "$restore" = yes ]; then
     [ -f .lattice/config.json ] || die "$remote holds no board; remove .lattice before trying again"
 else
     name=$(basename "$PWD")
-    read -r code port < <(python3 - "$name" <<'PY'
+    read -r code port < <(/usr/bin/python3 -I - "$name" <<'PY'
 import re, socket, sys
 words = [w for w in re.split(r"[^A-Za-z]+", sys.argv[1]) if w]
 if not words:
@@ -123,7 +124,7 @@ PY
         --plan-review-mode inline --plan-approval human --done-display all --no-seed \
         --no-setup-claude --no-setup-agents --description "Tasks for the $name repository" >/dev/null \
         || die "lattice init failed; remove .lattice before trying again"
-    python3 - "$here" "$guide" "$name" "$code" "$port" "$branch" <<'PY'
+    /usr/bin/python3 -I - "$here" "$guide" "$name" "$code" "$port" "$branch" <<'PY'
 import json, os, sys
 here, guide, name, code, port, branch = sys.argv[1:]
 sys.path.insert(0, here)
@@ -170,7 +171,7 @@ fi
 
 git check-ignore -q .lattice/config.json || die "source Git can still see the board"
 LATTICE_ROOT=$PWD LATTICE_NO_UPDATE_CHECK=1 lattice doctor >/dev/null 2>&1 || die "lattice doctor reports a problem; run it here"
-python3 - "$restore" "${remote:-none}" <<'PY'
+/usr/bin/python3 -I - "$restore" "${remote:-none}" <<'PY'
 import json, sys
 config = json.load(open(".lattice/config.json"))
 print("READY: board %s (%s), review page port %s, %s, remote %s" % (

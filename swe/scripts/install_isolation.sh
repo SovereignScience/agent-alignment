@@ -3,8 +3,12 @@
 # reviewed checkout. Run it yourself in a terminal; sessions cannot write these
 # files.
 #
-#   swe/scripts/install_isolation.sh           show every change, write nothing
-#   swe/scripts/install_isolation.sh --apply   back up each file, then install
+#   swe/scripts/install_isolation.sh           show every change, install nothing
+#   swe/scripts/install_isolation.sh --apply   back up each file, then install;
+#                                              exits 3 when you answer no
+#
+# Both build the files in a folder under ~/.config/agent-alignment, which
+# sessions cannot write, and remove it on exit.
 #
 # Files it installs:
 #   /etc/claude-code/managed-settings.json            from .claude/managed-settings.example.json, plus a
@@ -41,9 +45,9 @@
 # ~/.codex/config.toml is missing, defines the admin profile itself or picks
 # another default. Without ~/.codex it leaves Codex and /etc/codex alone. A
 # managed file with the right content but the wrong owner or mode is
-# reinstalled. --apply also stops unless it runs from the main checkout, with
-# no tracked file changed, at the fetched upstream of main (at main, where main
-# has no upstream), so only the pushed rules can be installed.
+# reinstalled. --apply also stops unless it runs from the main checkout, on
+# main, with no tracked file changed and nothing staged, at main's fetched
+# upstream where it has one, so only the pushed rules can be installed.
 set -euo pipefail
 
 swe="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -70,7 +74,7 @@ fi
 workspace=$(realpath -s -- "$workspace")
 test_dirs=no
 [ -z "${SWE_ETC:-}${SWE_CODEX_ETC:-}" ] || test_dirs=yes
-stage="$(mktemp -d)"
+stage="$(private_folder)"
 trap 'rm -rf "$stage"' EXIT
 
 # The kit clones of the workspace's projects: in a folder directly inside it, or
@@ -528,8 +532,8 @@ if [ "$apply" != yes ]; then
     exit 0
 fi
 if [ "${#changed[@]}" -gt 0 ]; then
-    read -r -p "Install ${#changed[@]} file(s)? Each is backed up as <file>.$stamp.bak. [y/N] " answer
-    [ "$answer" = y ] || { echo "Nothing written."; exit 1; }
+    read -r -p "Install ${#changed[@]} file(s)? Each is backed up as <file>.$stamp.bak. [y/N] " answer || answer=""
+    [ "$answer" = y ] || { echo "Nothing written."; exit 3; }
 fi
 
 installed=()

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Try this checkout's rules on this machine, then go back. Run it yourself in a
 # terminal; sessions cannot write these files. apply runs only where
-# install_isolation.sh --apply does: the main checkout, with no tracked file
-# changed, at the fetched upstream of main. status and revert run anywhere.
+# install_isolation.sh --apply does: the main checkout, on main, with no
+# tracked file changed and nothing staged, at main's fetched upstream. status
+# and revert run anywhere.
 #
-#   swe/scripts/switch_rules.sh status [--exit-code]      what would change; writes nothing
+#   swe/scripts/switch_rules.sh status [--exit-code]      what would change; changes none of those files
 #   swe/scripts/switch_rules.sh apply [--context <file>]  save what is installed, then install this checkout
 #   swe/scripts/switch_rules.sh revert [<snapshot>]       put a saved state back
 #
@@ -18,9 +19,12 @@
 #      push check and puts the kit's pre-commit and commit-msg privacy check
 #      beside it, leaving another tool's commit hook alone;
 #   5. with --context, installs that file as this repository's board context;
-#   6. installs every tracked agent and slash command of the kit in the user-level
+#   6. installs every committed agent and slash command of the kit in the user-level
 #      folders that every project loads, each with a note naming this folder.
 #      A user-level agent or command that is not the kit's is left alone.
+# Answer no to step 1 and nothing is installed: the snapshot stays as a saved
+# copy, and a plain revert does not count it as an apply. apply and revert
+# refuse a board folder or context that is a link.
 # status --exit-code also answers by exit status, for a script: 0 when apply
 # would change nothing, 3 when it would change something, 2 when it could not
 # go ahead. Any other status is an error.
@@ -50,24 +54,26 @@ hooks="$common/hooks"
 template="$swe/user/CLAUDE.md"
 rules=("$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md")
 codex_rules="$HOME/.codex/rules/default.rules"
+board_context="$root/.lattice/context.md"
 files=(
     "$etc/managed-settings.json" "$etc/managed-settings.d/50-local.json"
     "$etc/hooks/guard_outward.py" "$etc/hooks/tells_check.py"
     "$etc/hooks/after_summary.sh" "$etc/hooks/fetch_allow.txt"
     "$codex_etc/requirements.toml"
     "$HOME/.claude/settings.json" "$HOME/.codex/config.toml" "${rules[@]}" "$codex_rules"
-    "$root/.lattice/context.md"
+    "$board_context"
 )
 source "$swe/scripts/kit_files.sh"
 for hook in "${kit_hooks[@]}"; do
     files+=("$hooks/$hook")
 done
-# The kit's tracked agents and slash commands, installed where every project
-# loads them. A file Git does not track in those folders is never installed.
-listed="$(git -C "$swe" ls-files -- ':(glob).claude/agents/*.md' ':(glob).claude/commands/*.md')"
+# The kit's committed agents and slash commands, installed where every project
+# loads them. They are listed from HEAD, which kit_installable compares the
+# files with, so a file that is only staged or untracked is never installed.
+listed="$(git -C "$swe" ls-tree --name-only HEAD .claude/agents/ .claude/commands/)"
 kit_sources=()
 while IFS= read -r path; do
-    [ -z "$path" ] || kit_sources+=("$swe/$path")
+    [[ $path != *.md ]] || kit_sources+=("$swe/$path")
 done <<<"$listed"
 kit_targets=()
 for source in "${kit_sources[@]}"; do
@@ -100,6 +106,23 @@ known() {
     esac
     return 1
 }
+# Sessions can write the board folder, so its context is saved and put back only
+# where neither it nor the folder is a link to somewhere else.
+context_plain() {
+    [ ! -L "$root/.lattice" ] && [ ! -L "$board_context" ] && { [ ! -e "$board_context" ] || [ -f "$board_context" ]; }
+}
+# Puts a copy of $1 in the context's place, from inside the checked board folder,
+# as a new file: nothing is written through what was there.
+put_context() (
+    from="$(realpath -- "$1")"
+    at="$(cd -P "$root" && pwd)/.lattice"
+    cd -P "$root/.lattice"
+    [ "$PWD" = "$at" ] || die "$root/.lattice is a link; its context was left alone"
+    new="$(mktemp ./.context.XXXXXX)"
+    trap 'rm -f -- "$new"' EXIT
+    cp -p -- "$from" "$new"
+    mv -fT -- "$new" context.md
+)
 managed() { case "$1" in "$etc"/*|"$codex_etc"/*) return 0 ;; *) return 1 ;; esac; }
 latest_snapshot() { { find "$store" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } | sort | tail -n 1; }
 # The snapshot a plain revert goes back to: the one taken before the first
@@ -126,7 +149,7 @@ base_of() {
 }
 
 export SWE_WORKSPACE="${SWE_WORKSPACE:-$(dirname "$root")}"
-work="$(mktemp -d)"
+work="$(private_folder)"
 trap 'rm -rf "$work"' EXIT
 
 # The installed rules with this checkout's template changes merged in, one
@@ -238,6 +261,7 @@ apply)
         [ -f "$context" ] || die "no context file $context"
         [ -d "$root/.lattice" ] || die "no board at $root/.lattice for --context; nothing was written"
     fi
+    context_plain || die "$root/.lattice or its context.md is a link or not a plain file; nothing was written"
     merge_rules || die "nothing was written"
     for target in "${kit_targets[@]}"; do
         [ ! -L "$target" ] && [ ! -L "$(dirname "$target")" ] \
@@ -265,10 +289,17 @@ apply)
             printf 'absent\t%s\n' "$file"
         fi
     done > "$snap/manifest"
-    before="$(cat "$marker" 2>/dev/null || true)"
-    [ -n "$before" ] && [ -f "$store/$before/manifest" ] || basename "$snap" > "$marker"
+    first=no
+    if [ -z "$(revert_target)" ]; then first=yes; basename "$snap" > "$marker"; fi
     echo "saved      $snap"
-    bash "$swe/scripts/install_isolation.sh" --apply
+    code=0
+    bash "$swe/scripts/install_isolation.sh" --apply || code=$?
+    if [ "$code" -eq 3 ]; then
+        [ "$first" = no ] || rm -f "$marker"
+        die "you answered no, so nothing was installed; $snap is only a saved copy"
+    elif [ "$code" -ne 0 ]; then
+        die "the install stopped part way (exit $code). To put back what was saved: $0 revert $(basename "$snap")"
+    fi
     i=0
     for file in "${rules[@]}"; do
         i=$((i + 1))
@@ -292,8 +323,8 @@ apply)
         echo "installed  the Git hooks in $hooks"
     fi
     if [ -n "$context" ]; then
-        cp "$context" "$root/.lattice/context.md"
-        echo "installed  $root/.lattice/context.md"
+        put_context "$context"
+        echo "installed  $board_context"
     fi
     for i in "${!kit_sources[@]}"; do
         if ! cmp -s <(render "${kit_sources[$i]}") "${kit_targets[$i]}"; then
@@ -322,6 +353,7 @@ revert)
     while IFS=$'\t' read -r state file; do
         known "$file" || die "$snap/manifest names $file, which this script does not manage"
     done < "$snap/manifest"
+    context_plain || die "$root/.lattice or its context.md is a link or not a plain file; nothing was changed"
     read -r -p "Put back the files saved in $snap? [y/N] " answer
     [ "$answer" = y ] || { echo "Nothing changed."; exit 1; }
     while IFS=$'\t' read -r state file; do
@@ -331,6 +363,9 @@ revert)
                 echo "unchanged  $file"
             elif managed "$file"; then
                 sudo install -m "$(stat -c %a "$saved")" -o root -g root "$saved" "$file"
+                echo "restored   $file"
+            elif [ "$file" = "$board_context" ]; then
+                put_context "$saved"
                 echo "restored   $file"
             else
                 cp -p "$saved" "$file"

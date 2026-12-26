@@ -411,9 +411,10 @@ bash <agent-alignment>/swe/scripts/board_update.sh
 bash <agent-alignment>/swe/scripts/board_update.sh --apply
 ```
 
-The first says what is behind and changes no file. With `--apply` it
-merges this guide's template changes into `context.md`, commits the
-board's own changes, merges what its remote has and pushes. Two sides
+The first says what is behind. It fetches the board's remote but changes
+no board file and pins nothing. With `--apply` it merges this guide's
+template changes into `context.md`, commits the board's own changes,
+merges what its remote has and pushes. Two sides
 that wrote to the same task are merged. Two sides that each created a
 task are not: it stops, names the file and pushes nothing, because both
 tasks took the same ID. Pull the board before creating tasks on a second
@@ -428,9 +429,11 @@ folder pinned for the board as `lattice-board.gitdir` in the project's
 Git config, since a session can move `.lattice` and put a Git folder
 whose settings or hooks run a program in its place. `board_setup.sh`
 pins the folder it makes. A board made before the pin is asked about
-once at the terminal. After you replace the board's Git folder yourself,
-check its config and hooks, then remove the old pin and run the script
-again at a terminal to pin the new one:
+once at the terminal, by `--apply` only. The check and the Git command
+after it look the folder up separately, so end every session in the
+project before you pin a board or run `--apply`. After you replace the
+board's Git folder yourself, check its config and hooks, then remove the
+old pin and run `--apply` at a terminal to pin the new one:
 
 ```
 git -C <project> config --unset lattice-board.gitdir

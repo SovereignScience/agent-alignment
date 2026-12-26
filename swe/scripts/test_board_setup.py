@@ -37,7 +37,8 @@ class BoardSetup(unittest.TestCase):
         self.home = pathlib.Path(self.tmp.name, "home")
         self.home.mkdir()
         (self.home / ".gitconfig").write_text("[user]\n\tname = Owner\n\temail = owner@example.com\n")
-        self.env = dict(os.environ, HOME=str(self.home), LATTICE_NO_UPDATE_CHECK="1")
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(HOME=str(self.home), LATTICE_NO_UPDATE_CHECK="1")
         self.env.pop("LATTICE_ROOT", None)
         self.repo = self.project("one")
         self.remote = pathlib.Path(self.tmp.name, "board.git")
@@ -118,6 +119,21 @@ class BoardSetup(unittest.TestCase):
         self.assertEqual(self.git("log", "--format=%an %s", cwd=board), "Owner chore(board): start the board")
         self.assertEqual(self.git("status", "--porcelain", cwd=board), "")
         self.assertIn("context.md", self.git("ls-files", cwd=board).splitlines())
+
+    def test_modules_in_the_project_folder_are_not_loaded(self):
+        marker = self.home / "planted-ran"
+        for name in ("json.py", "re.py", "socket.py", "board_context.py"):
+            (self.repo / name).write_text("open(%r, 'w').close()\nraise SystemExit(97)\n" % str(marker))
+        code, out = self.run_script()
+        self.assertFalse(marker.exists(), out)
+        self.assertEqual(code, 0, out)
+
+    def test_an_inherited_git_folder_is_refused_before_anything_is_made(self):
+        self.env["GIT_DIR"] = str(self.remote)
+        code, out = self.run_script()
+        self.assertEqual(code, 1, out)
+        self.assertIn("GIT_DIR is set", out)
+        self.assertFalse((self.repo / ".lattice").exists())
 
     def test_a_project_that_has_a_board_is_refused_and_left_alone(self):
         self.assertEqual(self.run_script()[0], 0)

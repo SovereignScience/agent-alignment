@@ -83,7 +83,7 @@ and rules for answering review threads.
     trap 'rc=$?; printf "exit=%s\nTASK_WORKTREE_SETUP_END\n" "$rc"; exit "$rc"' EXIT
     cd "$HOME/projects/agent-alignment"
     bash swe/scripts/task_worktree.sh add AA-12 fix-widget --base main
-    git -C .worktrees/AA-12 status --short --branch
+    bash swe/scripts/task_worktree.sh git AA-12 status --short --branch
   )
   ```
 

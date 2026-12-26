@@ -3,7 +3,8 @@
 # template, and its repository with the board's private remote. Run it
 # yourself, from the top of the project:
 #
-#   board_update.sh            say what is behind; changes no file
+#   board_update.sh            say what is behind; changes no board file and
+#                              pins nothing, but fetches the board's remote
 #   board_update.sh --apply    do it
 #
 # --apply merges the template's changes into .lattice/context.md with
@@ -37,6 +38,8 @@ git check-ignore -q .lattice/config.json || die "source Git can still see the bo
 # these writes into another project's board.
 held=$(find -P .lattice -path .lattice/.git -prune -o \( -type l -o -type f -links +1 \) -print -quit)
 [ -z "$held" ] || die "$held is a link; nothing was done"
+[ "$apply" = yes ] || git config --get lattice-board.gitdir >/dev/null \
+    || die "the board's Git folder is not pinned yet, and only --apply asks to pin it; nothing was done"
 held=$(board_pinned "$PWD") || die "$held; nothing was done"
 if held=$(git_elsewhere "$(pwd -P)/.lattice"); then die "$held; nothing was done"; fi
 board() { board_git "$PWD" "$@"; }
@@ -90,7 +93,7 @@ if [ "$remote" = yes ]; then
                 events/*.jsonl)
                     board show ":2:$file" > "$merge_tmp/ours"
                     board show ":3:$file" > "$merge_tmp/theirs"
-                    python3 - "$merge_tmp/ours" "$merge_tmp/theirs" ".lattice/$file" <<'PY'
+                    /usr/bin/python3 -I - "$merge_tmp/ours" "$merge_tmp/theirs" ".lattice/$file" <<'PY'
 import json, sys
 seen, rows = set(), []
 for name in sys.argv[1:3]:

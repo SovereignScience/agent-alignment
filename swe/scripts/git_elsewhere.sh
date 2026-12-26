@@ -33,7 +33,10 @@
 # Git folder and all, and put a Git folder whose settings or hooks run a program
 # in its place. With no pin yet, the folder is asked about on the terminal, never
 # stdin; y pins it. Fails, printing why, on any other answer, with no terminal,
-# or when the folder is not the pinned one.
+# or when the folder is not the pinned one. The check and the Git command after
+# it look .lattice up separately, so a session that swaps the folder between the
+# two is not caught, and a first pin trusts what is there: pin, and run what
+# writes to the board, with no session running in the project.
 #
 #   board_git <project top> <git arguments>
 #
@@ -113,7 +116,7 @@ board_pinned() {
         1) ;;
         *) echo "lattice-board.gitdir could not be read from the Git config of $top"; return 1 ;;
     esac
-    printf "%s is not pinned as the board's Git folder yet.\nPin it? Answer y only if you made it or have checked its config and hooks. [y/N] " \
+    printf "%s is not pinned as the board's Git folder yet.\nPin it? Answer y only with no session running in this project, and if you made it or have checked its config and hooks. [y/N] " \
         "$git" 2>/dev/null >/dev/tty \
         || { echo "$git is not pinned as the board's Git folder yet; run this at a terminal to pin it"; return 1; }
     read -r answer </dev/tty && [[ $answer == [yY] ]] || { echo "$git was not pinned as the board's Git folder"; return 1; }

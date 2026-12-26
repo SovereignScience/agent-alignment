@@ -121,7 +121,10 @@ class BoardUpdate(unittest.TestCase):
         self.run_in(self.here, "lattice", "comment", "DP-1", "said here", "--actor", "human:owner")
         self.run_in(self.there, "lattice", "comment", "DP-1", "said there", "--actor", "human:owner")
         self.script("board_update.sh", "--apply", cwd=self.here)
+        marker = pathlib.Path(self.tmp.name, "planted-ran")
+        (self.there / "json.py").write_text("open(%r, 'w').close()\nraise SystemExit(97)\n" % str(marker))
         code, out = self.script("board_update.sh", "--apply", cwd=self.there)
+        self.assertFalse(marker.exists(), out)
         self.assertEqual(code, 0, out)
         self.script("board_update.sh", "--apply", cwd=self.here)
         for repo in (self.here, self.there):
@@ -234,6 +237,10 @@ class BoardUpdate(unittest.TestCase):
         code, out = self.script("board_update.sh", "--apply", cwd=self.here, check=False)
         self.assertEqual(code, 1, out)
         self.assertIn("is not pinned as the board's Git folder yet; run this at a terminal", out)
+        code, out = self.script("board_update.sh", cwd=self.here, check=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("only --apply asks to pin it; nothing was done", out)
+        self.assertEqual(self.run_in(self.here, "git", "config", "--get", "lattice-board.gitdir", check=False)[0], 1)
         self.assertEqual(self.head(self.here / ".lattice"), before)
 
     def test_a_project_without_a_board_is_sent_to_the_setup_command(self):

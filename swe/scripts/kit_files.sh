@@ -3,7 +3,8 @@
 # and how they are told from another tool's. update_all.sh and
 # install_isolation.sh also take the owner's skip list from here, and
 # install_isolation.sh and switch_rules.sh ask kit_installable before they
-# install. The caller sets $swe to this kit's swe folder first.
+# install. Those two and finish_batch.sh keep their working files in a
+# private_folder. The caller sets $swe to this kit's swe folder first.
 
 # The workspace folders the owner leaves out of every kit script, one name a
 # line. read_skip adds them to the caller's skip array, and fails when there is
@@ -18,14 +19,21 @@ read_skip() {
     done < "$skip_file"
 }
 
+# Makes a new folder that sessions cannot write, unlike one in the usual
+# temporary folder, and prints its path. The caller removes it on exit.
+private_folder() {
+    local parent="$HOME/.config/agent-alignment"
+    mkdir -p -m 0700 "$parent" && mktemp -d "$parent/work-XXXXXX"
+}
+
 # Whether this kit may be installed: only from the main checkout, which
-# sessions cannot write, with no tracked file changed, at the fetched upstream
-# of main, or at main where main has no upstream. Prints the reason and fails
-# otherwise; succeeds silently. Each tracked path is compared with HEAD here
-# rather than by git status, which index flags, core.ignoreStat and filters can
-# keep from seeing a change.
+# sessions cannot write, on main, with no tracked file changed and nothing
+# staged, at main's fetched upstream where it has one. Prints the reason and
+# fails otherwise; succeeds silently. Each tracked path is compared with HEAD
+# here rather than by git status, which index flags, core.ignoreStat and filters
+# can keep from seeing a change.
 kit_installable() {
-    local root top record meta path want name fix
+    local root top record meta path want
     root="$(dirname "$(git -C "$swe" rev-parse --path-format=absolute --git-common-dir)")"
     top="$(git -C "$swe" rev-parse --show-toplevel)"
     if [ "$top" != "$root" ]; then
@@ -44,18 +52,15 @@ kit_installable() {
         esac || { echo "$path differs from HEAD; commit or drop the change, then rerun"; return 1; }
     done < <(git -C "$root" ls-tree -r -t -z --full-tree HEAD)
     wait $! || { echo "git could not list the tracked files of $root, so they cannot be vouched for"; return 1; }
+    git -C "$root" diff-index --cached --quiet --ignore-submodules=none HEAD -- \
+        || { echo "$root has staged changes; commit or unstage them, then rerun"; return 1; }
+    [ "$(git -C "$root" symbolic-ref -q HEAD)" = refs/heads/main ] \
+        || { echo "$root is not on main; check out main, then rerun"; return 1; }
     if git -C "$root" config --get branch.main.merge >/dev/null; then
-        name="main's fetched upstream" fix="push main, or check out the commit its upstream is at"
         want="$(git -C "$root" rev-parse -q --verify 'main@{upstream}^{commit}')" \
             || { echo "main's upstream was never fetched; fetch it, then rerun"; return 1; }
-    else
-        name="main" fix="check out main"
-        want="$(git -C "$root" rev-parse -q --verify 'main^{commit}')" \
-            || { echo "$root has no main branch"; return 1; }
-    fi
-    if [ "$(git -C "$root" rev-parse HEAD)" != "$want" ]; then
-        echo "HEAD is not at $name; $fix, then rerun"
-        return 1
+        [ "$(git -C "$root" rev-parse HEAD)" = "$want" ] \
+            || { echo "main is not at its fetched upstream; push or pull main, then rerun"; return 1; }
     fi
 }
 

@@ -804,18 +804,59 @@ class Installer(unittest.TestCase):
         self.git("branch", "older")
         self.git("commit", "-q", "--allow-empty", "-m", "newer rules")
         self.git("checkout", "-q", "older")
-        self.refused("HEAD is not at main;")
+        self.refused("is not on main; check out main")
+
+    def test_apply_refuses_another_branch_at_the_same_commit(self):
+        self.git("checkout", "-q", "-b", "other")
+        self.refused("is not on main; check out main")
+
+    def test_apply_refuses_staged_changes_the_files_do_not_show(self):
+        (self.repo / "CLAUDE.md").write_text("kit\n")
+        self.git("add", "CLAUDE.md")
+        self.git("commit", "-q", "-m", "kit files")
+        self.git("rm", "-q", "--cached", "CLAUDE.md")
+        self.refused("has staged changes")
+        self.git("reset", "-q")
+        (self.repo / "planted.md").write_text("not committed\n")
+        self.git("add", "planted.md")
+        self.refused("has staged changes")
+
+    def test_files_are_staged_where_sessions_cannot_write_and_removed(self):
+        private, seen = self.home / ".config/agent-alignment", self.home / "staged-from"
+        (self.bin / "sudo").write_text(FAKE_SUDO.replace("exec ", 'printf "%s\\n" "${args[@]}" >> "' + str(seen) + '"\nexec '))
+        code, out = self.run_installer(apply=True)
+        self.assertEqual(code, 0, out)
+        staged = [line for line in seen.read_text().splitlines() if line.endswith("/guard_outward.py")][0]
+        self.assertTrue(staged.startswith(str(private) + "/work-"), staged)
+        self.assertEqual(list(private.glob("work-*")), [])
+
+    def test_kit_hooks_ignore_modules_in_the_project_folder(self):
+        project, marker = self.home / "projects", self.home / "planted-ran"
+        (project / "json.py").write_text("open(%r, 'w').close()\nraise SystemExit(97)\n" % str(marker))
+        (project / ".claude").mkdir()
+        (project / ".claude/settings.json").write_text("{}\n")
+        kit = SCRIPT.resolve().parents[2]
+        for hook, tool_input in (("swe/.claude/scripts/post_edit_verify.sh", {"file_path": ".claude/settings.json"}),
+                                 ("flourishing/.claude/scripts/post_edit_verify.sh", {"file_path": ".claude/settings.json"}),
+                                 ("flourishing/.claude/scripts/pre_bash_guard.sh", {"command": "ls"})):
+            with self.subTest(hook=hook):
+                run = subprocess.run(["bash", str(kit / hook)], input=json.dumps({"tool_input": tool_input}), cwd=project,
+                                     env=dict(os.environ, CLAUDE_PROJECT_DIR=str(project)), capture_output=True, text=True)
+                self.assertFalse(marker.exists())
+                self.assertEqual(run.returncode, 0, run.stderr)
+                if "command" not in tool_input:
+                    self.assertIn("settings.json is valid JSON", run.stdout)
 
     def test_apply_refuses_a_checkout_behind_the_fetched_upstream_of_main(self):
         self.git("commit", "-q", "--allow-empty", "-m", "newer rules")
         self.push_main()
         self.git("reset", "-q", "--hard", "HEAD~1")
-        self.refused("HEAD is not at main's fetched upstream")
+        self.refused("main is not at its fetched upstream")
 
     def test_apply_refuses_a_checkout_ahead_of_the_fetched_upstream_of_main(self):
         self.push_main()
         self.git("commit", "-q", "--allow-empty", "-m", "local work")
-        self.refused("HEAD is not at main's fetched upstream; push main, or check out")
+        self.refused("main is not at its fetched upstream; push or pull main")
 
     def test_apply_refuses_when_main_tracks_an_upstream_never_fetched(self):
         self.git("remote", "add", "origin", str(self.repo))

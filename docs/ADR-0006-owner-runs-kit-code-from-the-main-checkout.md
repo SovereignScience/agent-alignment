@@ -38,10 +38,10 @@ then read its inputs from the working folder.
   `board_setup.sh` pins the folder it makes; an older board is pinned
   once after a yes at the terminal.
 - `install_isolation.sh --apply` and `switch_rules.sh apply` run only
-  from the main checkout, with no tracked file changed, at the fetched
-  upstream of main, or at main where main has no upstream. Anything else
-  is refused before anything is written. They install only tracked
-  files. Each tracked file is compared with HEAD by content, since an
+  from the main checkout, on main, with no tracked file changed and
+  nothing staged, at main's fetched upstream where it has one. Anything
+  else is refused before anything is written. They install only files in
+  HEAD. Each tracked file is compared with HEAD by content, since an
   index flag can keep a change out of `git status`.
 - The owner runs Git in a task worktree with `task_worktree.sh git
   <ID>`, which uses the Git folder the main checkout keeps for that
@@ -50,7 +50,11 @@ then read its inputs from the working folder.
   read.
 - `merge_approved.py` runs the pre-merge checks in a new folder under
   `~/.config/agent-alignment`, which both clients' managed rules keep
-  sessions out of, and removes it afterwards.
+  sessions out of, and removes it afterwards. The installers and
+  `finish_batch.sh` keep what they stage and the approvals they pass on
+  in such a folder too.
+- Python that the owner's scripts and the hooks run inline is
+  `/usr/bin/python3 -I`, so a module in the current folder is not loaded.
 
 ## Rejected options
 
@@ -89,6 +93,10 @@ then read its inputs from the working folder.
   checkout's tracked top-level entries, its `.git` and `.lattice/.git`,
   untracked and ignored files under them, unpushed task branches and the
   board's history included. The rest of `.lattice` is never named.
+- The pin is checked before each Git command on the board, not held
+  during it. A session that swaps `.lattice` between the two is not
+  caught, and the first pin trusts the folder it finds. The owner ends
+  every session in a project before pinning or syncing its board.
 - An install needs the pushed and fetched main. To try a branch's rules,
   land it, then install from main, with `switch_rules.sh revert` as the
   undo.
@@ -98,8 +106,9 @@ then read its inputs from the working folder.
 In `swe/scripts/test_install_isolation.py`,
 `test_the_main_checkout_is_named_read_only_for_both_clients` and the
 `test_apply_refuses_*` tests pass; so do
-`test_a_refused_apply_saves_no_snapshot` and
-`test_an_untracked_agent_or_command_file_is_not_installed` in
+`test_a_refused_apply_saves_no_snapshot`,
+`test_an_untracked_agent_or_command_file_is_not_installed` and
+`test_a_linked_board_or_context_is_refused_and_its_target_left_alone` in
 `swe/scripts/test_switch_rules.py`,
 `test_owner_git_never_follows_the_worktree_s_git_file` in
 `swe/scripts/test_task_worktree.py`,

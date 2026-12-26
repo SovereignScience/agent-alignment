@@ -7,7 +7,7 @@ set -euo pipefail
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 
 input="$(cat)"
-file_path="$(printf '%s' "$input" | python3 -c 'import json,sys
+file_path="$(printf '%s' "$input" | /usr/bin/python3 -I -c 'import json,sys
 try:
     d=json.load(sys.stdin)
     ti=d.get("tool_input",{})
@@ -30,7 +30,7 @@ case "$rel" in
     echo "  - Run /align-drift-check to confirm canonical-vs-derived consistency."
     ;;
   .claude/settings.json)
-    if python3 -c "import json,sys;json.load(open('.claude/settings.json'))" 2>/dev/null; then
+    if /usr/bin/python3 -I -c "import json,sys;json.load(open('.claude/settings.json'))" 2>/dev/null; then
       echo "post-edit-verify ok: settings.json is valid JSON"
     else
       echo "post-edit-verify FAIL: settings.json is INVALID JSON, fix before continuing"

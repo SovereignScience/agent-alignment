@@ -11,7 +11,7 @@ set -uo pipefail
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 
 input="$(cat)"
-file_path="$(printf '%s' "$input" | python3 -c 'import json,sys
+file_path="$(printf '%s' "$input" | /usr/bin/python3 -I -c 'import json,sys
 try:
     d=json.load(sys.stdin)
     ti=d.get("tool_input",{})
@@ -27,7 +27,7 @@ buf="$(mktemp)"
 out="$(mktemp)"
 emit() {
   if [[ -s "$buf" ]]; then
-    python3 -c 'import json,sys
+    /usr/bin/python3 -I -c 'import json,sys
 text=open(sys.argv[1]).read().strip()
 print(json.dumps({"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":text}}))' "$buf" >&3
   fi
@@ -77,7 +77,7 @@ esac
 # .claude files
 case "$rel" in
   .claude/settings.json)
-    if python3 -c "import json;json.load(open('.claude/settings.json'))" 2>/dev/null; then
+    if /usr/bin/python3 -I -c "import json;json.load(open('.claude/settings.json'))" 2>/dev/null; then
       echo "post-edit-verify ok: settings.json is valid JSON"
     else
       echo "post-edit-verify FAIL: settings.json is not valid JSON; fix before continuing"

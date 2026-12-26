@@ -51,7 +51,8 @@ class FinishBatch(unittest.TestCase):
         self.home = top / "home"
         self.home.mkdir()
         (self.home / ".gitconfig").write_text("[user]\n\tname = Owner\n\temail = owner@example.com\n")
-        self.env = dict(os.environ, HOME=str(self.home), LATTICE_NO_UPDATE_CHECK="1")
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(HOME=str(self.home), LATTICE_NO_UPDATE_CHECK="1")
         self.env.pop("LATTICE_ROOT", None)
         self.origin, self.board_origin, self.root = top / "origin.git", top / "board.git", top / "kit"
         for bare in (self.origin, self.board_origin):
@@ -63,7 +64,7 @@ class FinishBatch(unittest.TestCase):
         self.write("swe/scripts/check_drift.sh", "exit 0\n")
         self.write("swe/scripts/switch_rules.sh", INSTALLER)
         self.write("swe/scripts/board_update.sh", BOARD_UPDATE)
-        for script in ("finish_batch.sh", "git_elsewhere.sh"):
+        for script in ("finish_batch.sh", "git_elsewhere.sh", "kit_files.sh"):
             shutil.copy(SWE / "scripts" / script, self.root / "swe/scripts" / script)
         for tool in ("lattice_review.py", "merge_approved.py", "owner_review.py"):
             shutil.copy(SWE / "tools/lattice-review" / tool, self.root / "swe/tools/lattice-review" / tool)
@@ -358,6 +359,14 @@ class FinishBatch(unittest.TestCase):
         self.assertIn("board: on its remote at", out)
         self.assertIn("== Phase 2", out)
         self.assertEqual(self.git("config", "--get", "lattice-board.gitdir"), pin(self.board / ".git"))
+
+    def test_an_inherited_git_folder_stops_it_before_any_git_command(self):
+        self.env["GIT_DIR"] = str(self.origin)
+        code, out = self.finish("")
+        self.assertEqual(code, 1, out)
+        self.assertIn("STOP: GIT_DIR is set", out)
+        self.assertNotIn("== Phase", out)
+        self.assertEqual(list((self.home / ".config/agent-alignment").glob("work-*")), [])
 
     def test_uncommitted_work_in_the_main_checkout_stops_it_at_once(self):
         self.write("swe/scripts/check_drift.sh", "exit 0\n# edited\n")
