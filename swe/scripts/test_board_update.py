@@ -242,6 +242,60 @@ class BoardUpdate(unittest.TestCase):
                         self.assertNotIn(value, out)
                     self.assertFalse(marker.exists())
 
+    OWNER_LINE = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false"}
+
+    def test_the_owners_fsmonitor_off_setting_passes_and_keeps_a_board_monitor_from_running(self):
+        marker = pathlib.Path(self.tmp.name, "monitor-ran")
+        monitor = pathlib.Path(self.tmp.name, "monitor")
+        monitor.write_text('#!/bin/sh\nprintf ran > "%s"\n' % marker)
+        monitor.chmod(0o755)
+        self.run_in(self.here, "git", "-C", ".lattice", "config", "core.fsmonitor", str(monitor))
+        self.run_in(self.here, "git", "-C", ".lattice", "status", "--porcelain")
+        self.assertTrue(marker.exists(), "the monitor program should run when nothing turns it off")
+        marker.unlink()
+        self.task(self.here, "with the owner's setting")
+        self.env.update(self.OWNER_LINE)
+        try:
+            code, out = self.script("board_update.sh", cwd=self.here, check=False)
+            self.assertEqual(code, 0, out)
+            self.assertIn("to commit", out)
+            code, out = self.script("board_update.sh", "--apply", cwd=self.here, check=False)
+        finally:
+            for key in self.OWNER_LINE:
+                del self.env[key]
+        self.assertEqual(code, 0, out)
+        self.assertIn("DONE: the board is in step with its remote", out)
+        self.assertFalse(marker.exists())
+
+    def test_every_other_inherited_setting_is_still_refused(self):
+        self.task(self.here, "first")
+        before = self.head(self.here / ".lattice")
+        variants = [dict(self.OWNER_LINE, **extra) for extra in (
+            {"GIT_CONFIG_VALUE_0": "true"},
+            {"GIT_CONFIG_VALUE_0": str(pathlib.Path(self.tmp.name, "monitor"))},
+            {"GIT_CONFIG_VALUE_0": "False"},
+            {"GIT_CONFIG_COUNT": "01"},
+            {"GIT_CONFIG_KEY_0": "core.hooksPath"},
+            {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_1": "core.quotePath", "GIT_CONFIG_VALUE_1": "false"},
+            {"GIT_CONFIG_KEY_1": "core.quotePath", "GIT_CONFIG_VALUE_1": "false"},
+            {"GIT_CONFIG_PARAMETERS": "'core.quotepath'='false'"},
+            {"GIT_CONFIG_GLOBAL": "/dev/null"},
+            {"GIT_CONFIG_SYSTEM": "/dev/null"},
+            {"GIT_CONFIG_NOSYSTEM": "1"})]
+        variants += [{k: v for k, v in self.OWNER_LINE.items() if k != missing} for missing in self.OWNER_LINE]
+        for env in variants:
+            with self.subTest(**env):
+                self.env.update(env)
+                try:
+                    code, out = self.script("board_update.sh", "--apply", cwd=self.here, check=False)
+                finally:
+                    for key in env:
+                        del self.env[key]
+                self.assertEqual(code, 1, out)
+                self.assertRegex(out, r"GIT_CONFIG\w* is set; Git may use another repository or configuration")
+        self.assertEqual(self.head(self.here / ".lattice"), before)
+        self.assertEqual(self.head(self.remote), before)
+
     def test_an_incoming_link_stops_before_a_fast_forward(self):
         victim = pathlib.Path(self.tmp.name, "victim")
         victim.write_text("outside board\n")
