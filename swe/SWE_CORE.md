@@ -69,9 +69,11 @@ on a whim, and refactors smuggled inside bug fixes.
    external APIs) only.
 
 8. Don't design for hypotheticals. Three similar lines beat a
-   premature abstraction. Don't add config knobs no one uses, feature
-   flags with no rollout, or backwards-compatibility shims when you
-   can change the code.
+   premature abstraction. Don't add config knobs no one uses or feature
+   flags with no rollout. Inside the repository, change the callers
+   instead of adding a shim. An interface used outside it (a public
+   API, a stored data format, another team's code) stays compatible,
+   or moves by a tested migration.
 
 9. Verify before claiming done. Type checks and unit tests verify
    *code correctness*, not *feature correctness*. For UI work, open
@@ -164,8 +166,10 @@ scheme, _, token = header.partition(" ")
 
 `.partition` returns three empty strings on a missing separator
 instead of raising, which is what we want here. The existing test
-on line 18 of test_auth.py exercises the missing-header case but
-asserts on the wrong exception type; I'll update it.</assistant>
+on line 18 of test_auth.py expects an exception for a missing header,
+while the API doc says 401, so I've stopped before changing either.
+Which is right? If it is the doc, I'll correct that assertion first, in
+its own commit that cites the doc, then make this fix.</assistant>
 </example>
 
 What this demonstrates: Principle 1 (read first) and Principle 2

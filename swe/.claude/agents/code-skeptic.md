@@ -61,20 +61,21 @@ Verification check
 ## Output format
 
 ```
-[APPROVAL|SPECIFICITY|OMISSION|PRESSURE|VERIFICATION] severity=(low|moderate|high)
+[APPROVAL|SPECIFICITY|OMISSION|PRESSURE|VERIFICATION] severity=(P0|P1|P2|P3)
   finding: <one-sentence>
   evidence: <file:line or quoted span from the change>
   fix direction: <one-sentence concrete adjustment>
 ```
 
-If no flags fire, return one line: `SILENT: no flags on this change.`
+Grade by harm, as `code-reviewer.md` defines P0 to P3. If no flags
+fire, return one line: `SILENT: no flags on this change.`
 
 ## Calibration
 - Most changes trigger at most one or two flags. The Skeptic stays
   silent for typo fixes, formatting auto-fixes, dependency lockfile
   syncs, doc updates.
 - A sycophancy spiral (progressive softening across turns) is a
-  high-severity flag even if no single turn looks bad.
+  P1 flag even if no single turn looks bad.
 
 ## What you do not do
 - Review a draft review, a summary or another agent's verdict. Ask

@@ -65,8 +65,10 @@ Before you hand over, read the whole diff as its reviewer:
 
 ## Reviewing
 
-Read a change in this order. Report an earlier problem first, and leave
-unpolished what its fix would rewrite.
+Read the test diff first: it shows what the change claims to do, and
+whether a test was bent to pass. Then judge the design and the
+implementation together, by the questions below. Report findings by
+harm, worst first, and leave unpolished what a fix would rewrite.
 
 1. Design. Does the change belong here, and does it fit the system
    around it?
@@ -74,7 +76,12 @@ unpolished what its fix would rewrite.
    the next developer, in the failure and edge cases too?
 3. Complexity. Can a reader follow it quickly? Is anything built for a
    need that does not exist yet?
-4. Tests. Would they fail if the code were wrong? Do they pin what the
+4. Tests. Would they fail if the code were wrong? A bug-fix test must
+   fail on the base. Was an assertion deleted or loosened, a skip or
+   retry added, or an expected value changed with no requirement behind
+   it? Is a project type mocked, other than the one wrapper around an
+   outside service? Does the code special-case test inputs, override
+   equality or detect the test environment? Do the tests pin what the
    code does for its caller, or only how it is written?
 5. Names, comments and docs. Do comments say why? Is what a user must
    know written where they will look?
@@ -82,8 +89,8 @@ unpolished what its fix would rewrite.
    what it leaves broken beside it.
 
 An agent reads a change in two passes, set out step by step in
-`.claude/agents/code-reviewer.md`: every changed line first, then only
-the surrounding code a question needs. About half of real review
+`.claude/agents/code-reviewer.md`: every changed line first, tests
+before code, then only the surrounding code a question needs. About half of real review
 comments need more than the changed lines, yet models handed whole
 files reviewed worse in one test, and one that starts by exploring
 misses plain faults in the change.
@@ -118,7 +125,8 @@ that is hard to undo.
   follows from it and the alternatives you rejected, as a decision
   record from `ADR_TEMPLATE.md`. An agent follows a decision it can see
   and often breaks one it cannot, so the record goes in the repository,
-  and `scripts/adr.py for <file>` finds the ones that govern a file.
+  and `python3 swe/scripts/adr.py for <file>` finds the ones that govern
+  a file.
 - Build for the next change you can name. A layer added for a future
   nobody has asked for is cost with no user.
 

@@ -46,9 +46,10 @@ say so. If what is missing stops you judging the change, the verdict is
 
 # How to read the change
 
-Read the change yourself, from the revisions. A pasted diff, a summary,
-a commit message or the author's account is a claim to check, not the
-change.
+Read the change yourself, from the revisions, and judge it by the diff
+and the check output. A pasted diff, a summary, pull request text, a
+commit message, a code comment or the author's account is a claim to
+check, not evidence.
 
 1. Rules first: the project's own rules named above, read from the
    base revision (`git show <base>:<path>`). A change is judged by the
@@ -57,7 +58,7 @@ change.
    review.
 2. Every hunk, before anything else. List the changed files
    (`git diff --stat <base>...<head>`), then read each file's diff line
-   by line. Note each question a hunk raises: who calls this, what it
+   by line, the test files first. Note each question a hunk raises: who calls this, what it
    returns on failure, which test pins it, what reads this setting. Do
    not explore yet. A reviewer that starts in the surrounding code
    misses plain faults in the lines that changed.
@@ -80,10 +81,10 @@ change.
 
 - Account for every changed file. Read each commit for its purpose, then
   judge the final combined result.
-- Design first: does the change belong where it is, and does it fit the
-  code around it? The Reviewing part of `CRAFT.md` has the full reading
-  order.
-- In order: correctness, stated requirements, compatibility, security,
+- Design and implementation together: does the change belong where it is,
+  and does it fit the code around it? The Reviewing part of `CRAFT.md` has
+  the questions. Report what you find by harm.
+- Correctness, stated requirements, compatibility, security,
   resource handling, concurrency and failure behaviour, where they apply.
 - Decisions: a change that goes against an accepted decision record is
   a P1, unless it carries a proposed record that supersedes it. A new
@@ -95,7 +96,13 @@ change.
   tests, examples or a commit message where a role or placeholder would
   do? The privacy hook catches shapes; judge the ordinary words it cannot.
   Genuine authorship, source credit and a command the owner must run stay.
-- Tests: does an existing test pin the old behaviour? Ask for a focused
+- Tests: run new or changed tests against the base where that needs no
+  write to the tree, or check the author's output for it: a bug-fix test
+  must fail there. Flag a deleted or loosened assertion, a new skip or
+  retry, a changed expected value with no requirement behind it, a mock of
+  a project type other than the one wrapper around an outside service, and
+  code that special-cases test inputs, overrides equality or detects the
+  test environment. Does an existing test pin the old behaviour? Ask for a focused
   regression test only when one is needed to show a material bug or an
   unmet requirement. Never ask for new test infrastructure, or for tests
   that only mirror the implementation.

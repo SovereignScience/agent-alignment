@@ -928,7 +928,8 @@ to say, write "none" and the reason in one line.
   builds this list and nothing beyond it.
 - Acceptance criteria: the task's criteria, worded as "Description
   shape" says and each added with lattice criterion add. For a bug, one
-  names the test that fails today.
+  names the test that fails today: required where the bug can be
+  reproduced in a test; otherwise say why not.
 - Interfaces: each name, signature, path, command, setting and stored
   format that the change adds or alters, and each one that callers or
   stored data rely on today and that the change must not break. Leave
@@ -942,7 +943,8 @@ to say, write "none" and the reason in one line.
   that works. Name the simpler option turned down and each other
   approach considered, with what it would have cost.
 - Fit with the code and its checks: the existing function, pattern or
-  convention the change follows, the accepted decision records that
+  convention the change follows or reuses, and for a new helper why none
+  fits, the accepted decision records that
   govern the files, the tests that cover the affected code today, by
   name, and the checks the project's pipeline will run on the change,
   with their commands. Name any departure from the project's
@@ -970,8 +972,7 @@ to say, write "none" and the reason in one line.
   or style.
 - Steps: in order, the first usable version first. Each names the files
   it touches and the check that shows it worked: the test by name or
-  the command, with the result expected. For a bug fix, prefer a test
-  that fails before the step and passes after it.
+  the command, with the result expected.
 - Coverage boundary: what the checks will prove, what is mocked, what
   never ran, what stays unverified until the owner installs or deploys
   it, and each claim the plan rests on that nobody checked.
@@ -994,11 +995,15 @@ is marked as an estimate. The plan uses the task's own terms. No open
 question sits in Approach or Steps; it belongs in Assumptions or Owner
 decisions. Outside the Summary, no fact is stated twice.
 
+While building, re-read the plan's steps and criteria before each step.
+A poor plan does more harm than none, so revise it when a step shows it
+wrong; a change to what the owner approved goes back to the owner.
+
 What a plan holds, and when the task is done, depends on its type:
 
 | Type | The plan holds | Done when |
 |---|---|---|
-| bug | The reproduction (command and output), the cause with file:line, and the test that fails today | That test passes and the reproduction no longer fails |
+| bug | The reproduction (command and output), the cause with file:line, and the test that fails today, or why no test can reproduce it | The original reproduction no longer shows the fault, and the regression test passes where one exists |
 | task | The full shape, or the small-fix form | Every criterion has evidence |
 | spike | The question, what would decide it and a time box; no code is merged | The findings, a recommendation and what it rests on are on the task |
 | chore | What changes, why now and how to undo it | The checks pass and nothing a user sees has changed |
