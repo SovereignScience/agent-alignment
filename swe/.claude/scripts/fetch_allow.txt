@@ -100,3 +100,90 @@ trailofbits.com
 wiz.io
 research.checkpoint.com
 cloudsecurityalliance.org
+
+# Infrastructure and self-hosting
+docs.nextcloud.com
+mariadb.org
+mariadb.com
+redis.io
+nginx.org
+openssl.org
+tailscale.com
+headscale.net
+restic.net                   # exception: covers its forum
+docs.ansible.com
+developer.hashicorp.com
+terraform.io                 # exception: anyone's modules in the registry
+docs.digitalocean.com
+docs.aws.amazon.com
+cloud.google.com
+letsencrypt.org              # exception: covers its forum
+api.onlyoffice.com
+helpcenter.onlyoffice.com
+ghostscript.com
+imagemagick.org
+
+# Routers and shell reference
+www.gnu.org
+openwrt.org                  # exception: its wiki and forum are written by users
+docs.gl-inet.com
+forum.gl-inet.com            # exception: a forum
+docs.openwrt.melmac.ca
+
+# Models, speech, graphics and robotics
+openai.com                   # exception: covers community.openai.com, a forum
+ai.google.dev
+docs.pytorch.org
+numpy.org
+docs.nvidia.com
+docs.pipecat.ai
+docs.livekit.io
+docs.speechmatics.com
+developers.zoom.us
+docs.ros.org
+threejs.org                  # exception: covers its forum
+registry.khronos.org
+developer.chrome.com
+developers.google.com
+
+# Accessibility and US law
+freedomscientific.com
+a11ysupport.io
+ada.gov
+section508.gov
+hhs.gov
+ecfr.gov
+federalregister.gov
+govinfo.gov
+law.cornell.edu
+ilga.gov
+
+# Testing, scanning and browser tools
+pre-commit.com
+docs.gitlab.com
+docs.gitguardian.com
+docs.trufflesecurity.com
+semgrep.dev
+trivy.dev
+deps.dev
+zerodayinitiative.com
+playwright.dev
+microsoft.github.io
+typicode.github.io
+mongodb.github.io
+chromium.googlesource.com
+
+# Engineering practice and research
+opensource.google
+github.blog
+link.springer.com
+martinfowler.com
+abseil.io
+testing.googleblog.com
+research.google
+dora.dev
+metr.org
+adr.github.io
+cognitect.com
+engineering.fb.com
+devblogs.microsoft.com
