@@ -22,9 +22,9 @@ what the evidence actually covers.
    reproduce it. Where no test covers behavior callers rely on and the
    change could alter it, pin it first (principle 11).
 
-2. Test the property, not the implementation. Name tests after
-   what they verify (`test_revoke_rejects_unbound_role_string`), not
-   after the HTTP code or function name (`test_revoke_403`).
+2. Use the smallest check for each bug fix and each new or changed
+   behavior a user sees. Test the outcome independently of the
+   implementation and name the test for that outcome.
 
 3. Keep unit tests deterministic and isolated, with no real
    network or shared state. Use the existing temporary-path fixture
@@ -33,8 +33,11 @@ what the evidence actually covers.
    boundary the project does not own (network, clock, a third-party
    API) or at the project's one wrapper around it. Never mock the unit
    under test, or another project type just to get a pass.
-   Integration and live checks may exercise real dependencies when
-   authorized; state what mocks replace and what never ran.
+   Use synthetic or sanitized inputs. Base external behavior on a
+   documented contract, observation or faithful reproduction. Never
+   infer device identity or capabilities from a fixture. Exercise live
+   dependencies only when authorized. State what mocks replace and
+   what never ran.
 
 4. One behavior per test. Multiple `assert` lines are fine if they
    verify one outcome from different angles.

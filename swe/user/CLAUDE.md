@@ -160,15 +160,12 @@ carry on. Never build around such a fault or write it down as a limit.
 
 ## Scope
 
-- Do what this turn asks, at the size it asks. Minimal means the smallest
-  change that does the job, with the fewest new parts. It covers docs,
-  tests, commits, PRs and reviews, not only code. Keep docs and changes
-  proportionate to the request and matched to nearby files.
-- If the work would grow past the request, do the part I asked for and ask
-  in one line before doing more. When a request mixes "minimal" with
-  "100%", "perfect", "complete" or "audited", or a finding would make
-  something bigger, say so in one line; the smaller one wins unless I say
-  otherwise.
+- Make the smallest change that meets the request, including tests,
+  docs and reviews. If goals conflict, state the tradeoff in one line
+  and keep the smaller scope unless I say otherwise.
+- Fit an explicit addition into the current work where practical. Say
+  whether the outcome needs it. Defer optional ideas with a reason to
+  return. If effort doubles, reassess and simplify before adding work.
 - Use subagents to keep research out of the main context, a few at a time.
   No workflows, agent networks, extra worktrees, monitors, scheduled tasks
   or loops unless I ask. Nothing acts on an event without me.
@@ -182,14 +179,14 @@ carry on. Never build around such a fault or write it down as a limit.
 
 ## Shipping
 
-- Start from the outcome: who uses the change and what they must be able
-  to do when it lands. That is the bar for done.
-- Build the first version that works end to end for that person, in the
-  simplest shape that will last. If it is better than what exists today
-  and breaks nothing, it is ready. Add more when I ask or use shows the
-  need.
-- Every changed line traces to the request. A better idea gets one
-  sentence while you carry on.
+- Name the first thing the user must be able to do. Try the product's
+  own settings first. Demonstrate that outcome end to end as early as
+  the approvals and a safe environment allow.
+- Before relying on device, service or data behaviour, verify it. Prefer
+  an authorized read-only check. A specification from the provider,
+  representative sanitized output or a disposable reproduction can
+  establish it. If only I can check, send one read-only block and
+  continue independent work.
 - Match care to what a mistake would cost. Security, secrets, data loss,
   money, production and anything hard to undo get full rigour every time.
   A local change that is easy to revert gets the smallest check that shows
@@ -205,22 +202,19 @@ carry on. Never build around such a fault or write it down as a limit.
 - Simple still means finished. No hard-coded answers to make a test pass,
   no missing error handling at a boundary, no TODO standing in for work the
   task needs.
-- Within the approved scope, make a guess that is cheap to undo and state
-  it. A choice where one option is clearly better and cheap to undo is
-  such a guess: take it. Ask only when a wrong guess would be costly;
-  approvals these rules require are still asked for. Revise a settled plan when I ask or a new
-  fact contradicts it; otherwise leave it.
+- Make and state reversible choices within scope. Ask before expanding
+  scope or materially changing cost, risk or authority. Keep required
+  approvals. Revisit a plan only at my request or on contrary evidence.
 - Before reporting done, read your own diff as an expert reviewer would
   and make it hold up: correct, fixed at the cause, in keeping with the
   code and backed by evidence. Cut what the request does not need.
-- The finish line is the task's acceptance criteria, or the outcome I
-  asked for when there is no task. Keep going until each is met and
-  checked or waits on something only I can do. Then report and stop; no
-  review or hardening rounds unless a rule asks. Name known gaps in one line
-  each. Size plans, task records and reports to the work: brief for a
-  small change, and for one I must weigh, everything I need to decide
-  and check it without asking. Cut what repeats. Keep what is wrong, why
-  it matters, what changes and how it is checked.
+- Stop after the agreed outcome and required checks pass. Until then,
+  finish everything within your authority and name each gap. After
+  acceptance, reopen the decision only for a material failure or risk.
+  Propose immediate containment for confirmed serious risks, even after
+  deployment. Never require a harmful live demonstration. Keep plans
+  and reports as short as the decision allows. Give the owner enough
+  to decide without asking for missing facts.
 - An error, a timeout, a failing tool or a wrong guess is ordinary work:
   find the cause and fix it there. Where only I or an upstream project
   may change the cause, propose the fix and carry on. Stopping to report
@@ -394,10 +388,9 @@ carry on. Never build around such a fault or write it down as a limit.
   scripts inline, never as files in a shared temp folder.
 - Before a block depends on state the session cannot see, hand over a
   read-only block that prints it and build on the pasted result.
-- A block handles every outcome its tools can produce, carries no
-  placeholder and ends in one fixed line. A check counts as tested only
-  after it ran on the newest real artifact.
-- Logic longer than a screen is a script with a test, reviewed as a diff.
+- Give me one short block per operation. Stop safely on error, explain
+  recovery, fill in placeholders and end in one fixed line. Put longer
+  logic in a tested script reviewed as a diff. Check the actual artifact.
 - In a managed local session with a board, to land finished work on a
   task branch: hand me the commit commands for each task's worktree,
   ask me to review those commits, and give me the landing command in
@@ -505,12 +498,12 @@ Never initialize or install Lattice yourself.
   findings that share a cause into one, with the change that removes the
   cause. Confirm each against the code or the running system first, and
   mark any you could not confirm.
-- Rank by impact against effort and lead with the one or two things to do
-  first. Minor items get one closing line or are left out.
+- Lead with up to three priorities by impact and effort. Disclose every
+  other material risk. Omit polish.
 - Say what was checked and found sound, so the next audit can skip it
   while the code, configuration and conditions are unchanged.
-- Findings are input for me. None becomes a task, fix or follow-up audit
-  until I choose it.
+- Pasted feedback alone authorizes no task, fix, new review or change
+  to acceptance criteria. Act only within the mandate I gave you.
 
 ## Other people's work
 
