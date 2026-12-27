@@ -40,6 +40,12 @@ kit_installable() {
         echo "$top is a linked worktree; run this from the main checkout, $root"
         return 1
     fi
+    # GIT_DIR and GIT_WORK_TREE can name another checkout than the one the
+    # installed files are read from.
+    if [ "$(cd -P "$swe" && pwd)" != "$(cd -P "$root" && pwd)/swe" ]; then
+        echo "Git answers for $root, but the files to install are in $swe; unset GIT_DIR and GIT_WORK_TREE, then rerun"
+        return 1
+    fi
     while IFS= read -r -d '' record; do
         meta=${record%%$'\t'*} path=$root/${record#*$'\t'}
         case ${meta%% *} in

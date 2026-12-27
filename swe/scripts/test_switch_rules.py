@@ -218,6 +218,20 @@ class SwitchRules(unittest.TestCase):
         self.assertIn("switch_rules.sh revert %s" % snap.name, out)
         self.assertIn("Revert goes back to: %s" % snap, self.switch("status")[1])
 
+    def test_a_failure_after_the_managed_install_names_the_snapshot_and_keeps_the_earlier_marker(self):
+        self.assertEqual(self.switch("apply")[0], 0)
+        first = self.snapshots()[0]
+        time.sleep(1.1)  # snapshot names have one-second resolution
+        agents = self.home / ".claude/agents"
+        (agents / "debugger.md").unlink()
+        agents.chmod(0o500)
+        self.addCleanup(agents.chmod, 0o700)
+        code, out = self.switch("apply")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("stopped part way", out)
+        self.assertIn("switch_rules.sh revert %s\n" % self.snapshots()[1].name, out)
+        self.assertIn("Revert goes back to: %s" % first, self.switch("status")[1])
+
     def test_a_kit_agent_renamed_after_an_install_is_replaced_and_revert_still_goes_back(self):
         agents = self.home / ".claude/agents"
         agents.mkdir()

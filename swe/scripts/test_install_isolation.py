@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 import unittest
 
-SCRIPT = pathlib.Path(__file__).with_name("install_isolation.sh")
+SWE = pathlib.Path(__file__).resolve().parents[1]
 PROFILE = '''default_permissions = "workstation"
 
 [permissions.workstation]
@@ -62,8 +62,15 @@ class Installer(unittest.TestCase):
         (self.bin / "sudo").write_text(FAKE_SUDO)
         (self.bin / "sudo").chmod(0o755)
         self.repo = root / "checkout"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
-        self.git("commit", "-q", "--allow-empty", "-m", "start")
+        self.kit(self.repo)
+
+    def kit(self, folder):
+        """A main checkout of its own with the parts of the kit the installer reads."""
+        subprocess.run(["git", "init", "-q", "-b", "main", str(folder)], check=True)
+        for name in (".claude", "codex", "scripts"):
+            shutil.copytree(SWE / name, folder / "swe" / name, ignore=shutil.ignore_patterns("__pycache__"))
+        self.git("add", "swe", repo=folder)
+        self.git("commit", "-q", "-m", "start", repo=folder)
 
     def git(self, *args, repo=None):
         subprocess.run(["git", "-C", str(repo or self.repo), "-c", "user.name=Owner", "-c", "user.email=owner@example.com",
@@ -76,12 +83,11 @@ class Installer(unittest.TestCase):
         parent = {key: value for key, value in os.environ.items() if key not in CA_NAMES}
         env = dict(parent, HOME=str(self.home), SWE_WORKSPACE=str(self.home / "projects"),
                    SWE_ETC=str(self.etc / "claude-code"), SWE_CODEX_ETC=str(self.etc / "codex"),
-                   SWE_MANAGED_LOCAL=str(self.local), PATH="%s:%s" % (self.bin, os.environ["PATH"]),
-                   GIT_DIR=str(self.repo / ".git"), GIT_WORK_TREE=str(self.repo))
+                   SWE_MANAGED_LOCAL=str(self.local), PATH="%s:%s" % (self.bin, os.environ["PATH"]))
         env.update(extra)
         return env
 
-    def run_installer(self, codex=PROFILE, local=None, user=None, apply=False, cwd=None, **extra):
+    def run_installer(self, codex=PROFILE, local=None, user=None, apply=False, cwd=None, checkout=None, **extra):
         if codex is None:
             (self.home / ".codex/config.toml").unlink(missing_ok=True)
         else:
@@ -90,7 +96,8 @@ class Installer(unittest.TestCase):
             self.local.write_text(json.dumps(local))
         if user is not None:
             (self.home / ".claude/settings.json").write_text(json.dumps(user))
-        run = subprocess.run(["bash", str(SCRIPT)] + (["--apply"] if apply else []), env=self.env(**extra),
+        script = (checkout or self.repo) / "swe/scripts/install_isolation.sh"
+        run = subprocess.run(["bash", str(script)] + (["--apply"] if apply else []), env=self.env(**extra),
                              input="y\n", capture_output=True, text=True, timeout=120, cwd=cwd)
         return run.returncode, run.stdout + run.stderr
 
@@ -165,7 +172,7 @@ class Installer(unittest.TestCase):
         # A tracked link, AGENTS.md, is named for Claude Code only: Codex would resolve it to CLAUDE.md, which
         # it already names.
         inside = self.home / "kit"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(inside)], check=True)
+        self.kit(inside)
         names = (".claude", "AGENTS.md", "CLAUDE.md", "docs", "swe", ".git", ".lattice/.git")
         where = lambda path: os.path.realpath(str(self.home) + path[1:] if path.startswith("~/") else path)
         for checkout, claude, codex in ((self.repo, "/" + str(self.repo), str(self.repo)), (inside, "~/kit", "~/kit")):
@@ -179,7 +186,7 @@ class Installer(unittest.TestCase):
                 (checkout / "notes.txt").write_text("untracked\n")
                 subprocess.run(["git", "init", "-q", str(checkout / ".lattice")], check=True)
                 (checkout / ".worktrees/AA-1").mkdir(parents=True)
-                code, out = self.run_installer(apply=True, GIT_DIR=str(checkout / ".git"), GIT_WORK_TREE=str(checkout))
+                code, out = self.run_installer(apply=True, checkout=checkout)
                 self.assertEqual(code, 0, out)
                 managed = json.loads((self.etc / "claude-code/managed-settings.json").read_text())
                 self.assertEqual({rule for rule in managed["permissions"]["deny"] if claude + "/" in rule},
@@ -650,7 +657,7 @@ class Installer(unittest.TestCase):
                 self.assertNotEqual(code, 0, out)
 
     def test_every_managed_hook_starts_with_an_absolute_interpreter(self):
-        managed = json.loads((SCRIPT.parent.parent / ".claude/managed-settings.example.json").read_text())
+        managed = json.loads((SWE / ".claude/managed-settings.example.json").read_text())
         commands = [h["command"] for event in managed["hooks"].values() for entry in event for h in entry["hooks"]]
         self.assertTrue(commands)
         for command in commands:
@@ -748,7 +755,6 @@ class Installer(unittest.TestCase):
 
     def test_apply_installs_from_a_clean_pushed_main(self):
         # A file, an executable in a folder, a link and a gitlink, which the gate skips.
-        (self.repo / "swe").mkdir()
         (self.repo / "CLAUDE.md").write_text("kit\n")
         (self.repo / "swe/tool.sh").write_text("#!/bin/sh\n")
         (self.repo / "swe/tool.sh").chmod(0o755)
@@ -767,12 +773,19 @@ class Installer(unittest.TestCase):
     def test_apply_refuses_a_linked_worktree(self):
         linked = self.repo.parent / "linked"
         self.git("worktree", "add", "-q", "--detach", str(linked))
-        self.refused("is a linked worktree", GIT_DIR=str(self.repo / ".git/worktrees/linked"), GIT_WORK_TREE=str(linked))
+        self.refused("is a linked worktree", checkout=linked)
+
+    def test_apply_refuses_when_git_answers_for_another_checkout(self):
+        other = self.repo.parent / "other"
+        self.kit(other)
+        (self.repo / "swe/.claude/scripts/guard_outward.py").write_text("# changed after the commit\n")
+        self.refused("Git answers for %s, but the files to install are in %s/swe" % (other, self.repo),
+                     GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other))
 
     def test_apply_refuses_a_tracked_file_that_differs_from_head(self):
         # git status skips a file marked assume-unchanged or skip-worktree, so the gate compares contents with
         # HEAD itself; a file or folder replaced by a link to a copy of it differs too.
-        names = ("CLAUDE.md", "assumed.md", "skipped.md", "linked.md", "swe/tool.sh")
+        names = ("CLAUDE.md", "assumed.md", "skipped.md", "linked.md", "docs/guide.md")
         for name in names:
             (self.repo / name).parent.mkdir(exist_ok=True)
             (self.repo / name).write_text("committed\n")
@@ -783,7 +796,7 @@ class Installer(unittest.TestCase):
         copy, aside = self.repo.parent / "copy", self.repo.parent / "aside"
         shutil.copytree(self.repo, copy, ignore=shutil.ignore_patterns(".git"))
         for name, link in (("assumed.md", False), ("skipped.md", False), ("CLAUDE.md", False), ("linked.md", True),
-                           ("swe", True)):
+                           ("docs", True)):
             with self.subTest(name=name):
                 path = self.repo / name
                 if link:
@@ -835,7 +848,7 @@ class Installer(unittest.TestCase):
         (project / "json.py").write_text("open(%r, 'w').close()\nraise SystemExit(97)\n" % str(marker))
         (project / ".claude").mkdir()
         (project / ".claude/settings.json").write_text("{}\n")
-        kit = SCRIPT.resolve().parents[2]
+        kit = SWE.parent
         for hook, tool_input in (("swe/.claude/scripts/post_edit_verify.sh", {"file_path": ".claude/settings.json"}),
                                  ("flourishing/.claude/scripts/post_edit_verify.sh", {"file_path": ".claude/settings.json"}),
                                  ("flourishing/.claude/scripts/pre_bash_guard.sh", {"command": "ls"})):

@@ -150,7 +150,9 @@ base_of() {
 
 export SWE_WORKSPACE="${SWE_WORKSPACE:-$(dirname "$root")}"
 work="$(private_folder)"
-trap 'rm -rf "$work"' EXIT
+# The snapshot of an apply that has begun to install and not yet finished.
+applying=""
+trap 'code=$?; rm -rf "$work"; [ -z "$applying" ] || echo "switch_rules: the install stopped part way (exit $code). To put back what was saved: $0 revert $applying" >&2' EXIT
 
 # The installed rules with this checkout's template changes merged in, one
 # file per installed copy. Returns 1 when a change collides with local edits.
@@ -292,14 +294,14 @@ apply)
     first=no
     if [ -z "$(revert_target)" ]; then first=yes; basename "$snap" > "$marker"; fi
     echo "saved      $snap"
-    code=0
+    applying="$(basename "$snap")" code=0
     bash "$swe/scripts/install_isolation.sh" --apply || code=$?
     if [ "$code" -eq 3 ]; then
+        applying=""
         [ "$first" = no ] || rm -f "$marker"
         die "you answered no, so nothing was installed; $snap is only a saved copy"
-    elif [ "$code" -ne 0 ]; then
-        die "the install stopped part way (exit $code). To put back what was saved: $0 revert $(basename "$snap")"
     fi
+    [ "$code" -eq 0 ] || exit "$code"
     i=0
     for file in "${rules[@]}"; do
         i=$((i + 1))
@@ -337,6 +339,7 @@ apply)
         rm "$installed"
         echo "removed    $installed (the kit no longer has it)"
     done
+    applying=""
     echo
     echo "Restart every Claude Code and Codex session. To go back: $0 revert"
     ;;
