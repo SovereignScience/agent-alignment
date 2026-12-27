@@ -14,7 +14,7 @@ KIT_ADDRESS = "https://github.com/SovereignScience/agent-alignment"
 FAKE_GPG = """#!/bin/sh
 case "$0" in *gpgsm) kind="SIGNED MESSAGE" ;; *) kind="PGP SIGNATURE" ;; esac
 case " $* " in
-*" --verify "*) printf '[GNUPG:] NEWSIG\\n[GNUPG:] GOODSIG 0123456789ABCDEF anyone\\n' ;;
+*" --verify "*) cat >/dev/null; printf '[GNUPG:] NEWSIG\\n[GNUPG:] GOODSIG 0123456789ABCDEF anyone\\n' ;;
 *) cat >/dev/null
    printf -- '-----BEGIN %s-----\\n\\nAAAA\\n-----END %s-----\\n' "$kind" "$kind"
    printf '[GNUPG:] BEGIN_SIGNING\\n[GNUPG:] SIG_CREATED D\\n' >&2 ;;
@@ -338,7 +338,8 @@ class KitPull(unittest.TestCase):
         self.git(self.kit, "remote", "add", "origin", str(published))
         self.git(self.clone, "remote", "set-url", "origin", str(published))
         code, out = self.guide_block("config gpg.format ssh", self.kit,
-                                     **{"<path to your public SSH key>": self.owner.with_suffix(".pub")})
+                                     **{"<path to your public SSH key>": self.owner.with_suffix(".pub"),
+                                        "<your GitHub noreply address>": "owner@example.com"})
         self.assertEqual(code, 0, out)
         self.assertIn("SHA256:", out)
         self.assertEqual(self.git(self.home, "config", "--global", "--default", "unset", "--get", "gpg.format"), "unset")
@@ -369,7 +370,8 @@ class KitPull(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.git(own, "tag", "--list"), "")
         code, out = self.guide_block("config gpg.format ssh", own,
-                                     **{"<path to your public SSH key>": self.stranger.with_suffix(".pub")})
+                                     **{"<path to your public SSH key>": self.stranger.with_suffix(".pub"),
+                                        "<your GitHub noreply address>": "owner@example.com"})
         self.assertEqual(code, 0, out)
         (own / "RULES.md").write_text("a rule of my own\n")
         self.git(own, "add", "RULES.md")

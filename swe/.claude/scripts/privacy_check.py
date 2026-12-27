@@ -22,7 +22,11 @@ folders beside the repository's main checkout (names only, and only those the
 tracked files do not already hold), and the names in
 ~/.config/agent-alignment/privacy-names when that file exists. Every binary
 file, images included, is reported by its blob id until someone has looked at
-it, since pixels can show what metadata does not.
+it, since pixels can show what metadata does not. The author and committer
+email of the commit being made, and of each commit pushed, must be an example
+address or one .privacy-allow lists for some file, such as a GitHub noreply
+address. Git runs no pre-commit hook for a cherry-pick, revert, rebase, git am
+or clean merge, so the addresses on those commits are checked at push.
 Each finding is printed with a placeholder to use instead. It changes nothing
 and exits 1, so Git cancels. A value that is public anyway, and is not a
 credential, goes in .privacy-allow as a line "<path> <value>", which accepts it
@@ -59,6 +63,8 @@ SUGGEST = {
     "name": "use <name>, <project> or a role such as the owner",
     "credential": "remove it, and rotate it if it was ever real",
     "binary": "open it and check it; if it holds nothing private, add this blob id to " + ALLOW,
+    "commit email": "set user.email here to an address that is public anyway, such as your GitHub noreply address, "
+                    "and list it as: %s <address>" % ALLOW,
 }
 GENERIC = frozenset((
     "user", "username", "me", "you", "name", "someone", "owner", "nobody", "root", "runner", "admin",
@@ -380,6 +386,13 @@ def checked(lines, binaries, names, allow):
     return [f for f in found if not allowed(f, allow)]
 
 
+def commit_emails(author, committer, allow):
+    """A finding for the author or committer email when it is a real address that .privacy-allow does not list."""
+    found = [Finding(where, "commit email", email, ALLOW) for where, email in (("author", author), ("committer", committer))
+             if not reserved(email.rpartition("@")[2])]
+    return [f for f in found if not allowed(f, allow)]
+
+
 def allow_text(rev):
     """The text of .privacy-allow, staged (rev ":") or in a commit; None when there is no such file."""
     if rev == ":":
@@ -484,11 +497,15 @@ def private_names():
 
 def machine_names(public):
     """Names read from this machine, matched in any case, and the words of the Git name, matched as written.
+    Every configured user.email counts, so one this repository overrides is still looked for.
     public is a commit whose files show which folder names are already public, or None."""
     loose = {getpass.getuser(), socket.gethostname().split(".")[0], *sibling_folders(public), *private_names()}
     name = git("config", "--default", "", "user.name").strip()
-    email = git("config", "--default", "", "user.email").strip()
-    loose.update(value for value in (name, email, email.split("@")[0]) if value)
+    configured = subprocess.run(["git", "config", "--get-all", "user.email"], capture_output=True)
+    if configured.returncode not in (0, 1):  # 1: none is configured
+        raise GitError("git config user.email: %s" % configured.stderr.decode(errors="replace").strip()[:200])
+    emails = configured.stdout.decode("utf-8", "replace").splitlines()
+    loose.update(value for value in (name, *emails, *(email.split("@")[0] for email in emails)) if value)
     return {n for n in loose if meaningful(n)}, {n for n in name.split() if meaningful(n)}
 
 
@@ -513,7 +530,9 @@ def check_staged(allow, names):
     base = head_or_empty()
     patch = git("diff-index", "--cached", "-p", "-U0", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base)
     lines, binaries = change_lines(patch, git("diff-index", "--cached", "-z", "--no-renames", base))
-    return checked(lines, binaries, names, allow)
+    author, committer = (re.search(r"<([^>]*)>", git("var", ident)).group(1)
+                         for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"))
+    return checked(lines, binaries, names, allow) + commit_emails(author, committer, allow)
 
 
 def check_message(path, allow, names):
@@ -528,7 +547,8 @@ def check_commit(sha, allow, names):
     raw = git("diff-tree", "-r", "-z", "-c" if merge else "--no-renames", "--root", "--no-commit-id", sha)
     lines, binaries = change_lines(patch, raw)
     lines += message_lines(git("log", "-1", "--format=%B", sha))
-    return checked(lines, binaries, names, allow)
+    author, committer = git("log", "-1", "--format=%ae%n%ce", sha).split("\n")[:2]
+    return checked(lines, binaries, names, allow) + commit_emails(author, committer, allow)
 
 
 def touched(shas):

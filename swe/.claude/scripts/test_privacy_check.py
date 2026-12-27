@@ -129,6 +129,51 @@ class PrivacyHooks(unittest.TestCase):
         done = self.commit("docs: add the guide\n\n" + trailer)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_a_cherry_pick_with_a_real_commit_email_is_refused_at_push(self):
+        # Git runs no pre-commit hook for a cherry-pick, so the push check is what stops it.
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        start = self.head()
+        address = joined("quentin", "@", "quillmore-dairy", ".net")
+        for role in ("author", "committer"):
+            with self.subTest(role=role):
+                self.git(self.repo, "checkout", "-q", "-B", "side", start)
+                self.write("tool.py", "print('steady')\n")
+                listed = "Quentin Marlowe <quentin@example.org>"
+                self.git(self.repo, "-c", "core.hooksPath=%s" % (self.root / "no-hooks"), "commit", "-q", "-m", "feat: add the tool",
+                         "--author", listed.replace("quentin@example.org", address) if role == "author" else listed)
+                self.git(self.repo, "checkout", "-q", "-B", "main", start)
+                identity = ["-c", "user.email=" + address] if role == "committer" else []
+                self.git(self.repo, *identity, "cherry-pick", "side")
+                self.assertNotEqual(self.head(), start)
+                self.refused(self.push(), role + ": commit email: " + address, "Git cancelled the push")
+                self.assertEqual(self.git(self.remote, "rev-parse", "main").stdout.strip(), start)
+
+    def test_a_real_commit_email_is_refused_until_the_allow_file_lists_it(self):
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        address = joined("quentin", "@", "quillmore-dairy", ".net")
+        self.git(self.repo, "config", "user.email", address)
+        self.write("tool.py", "print('steady')\n")
+        self.refused(self.commit("feat: add the tool"), "author: commit email: " + address,
+                     "committer: commit email: " + address, "GitHub noreply address", "Git cancelled the commit")
+        # An address that file text may hold is still somebody's when a commit carries it.
+        self.git(self.repo, "config", "user.email", joined("git", "@", "quillmore-dairy", ".net"))
+        self.refused(self.commit("feat: add the tool"), "author: commit email: git", "Git cancelled the commit")
+        self.git(self.repo, "config", "user.email", address)
+        self.assertEqual(self.commit("feat: add the tool", hooks=False).returncode, 0)
+        self.refused(self.push(), "author: commit email: " + address, "Git cancelled the push")
+        self.write(".privacy-allow", "# public values\n.privacy-allow %s\n" % address)
+        done = self.commit("chore: list the public address")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.push(hooks=False).returncode, 0)
+        self.write("tool.py", "print('still steady')\n")
+        for done in (self.commit("fix: say it better"), self.push()):
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_address_the_repository_overrides_is_still_looked_for(self):
+        (self.home / ".gitconfig").write_text("[user]\n\temail = marigold77@example.org\n")
+        self.write("a.txt", "ask marigold77\n")
+        self.refused(self.commit("docs: say who to ask"), "a.txt:1: name: marigold77")
+
     def test_the_commit_message_is_checked(self):
         self.write("a.cfg", "steady\n")
         self.refused(self.commit("fix: reply to " + EMAIL), "commit message:1: email: " + EMAIL)

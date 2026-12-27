@@ -281,8 +281,10 @@ carry on. Never build around such a fault or write it down as a limit.
 - Every commit carries my name and email as author and committer. Use
   the identity Git already has and never set or override it. Before the
   first commit in a clone, read `git var GIT_AUTHOR_IDENT` and
-  `git var GIT_COMMITTER_IDENT`; if either is missing or names a tool, stop
-  and ask. Name branches for the work, never for a tool (`claude/`, `codex/`).
+  `git var GIT_COMMITTER_IDENT`; if either is missing, names a tool or,
+  in a repository with a `.privacy-allow` file, has an email that file
+  does not list, stop and ask. Name branches for the work, never for a
+  tool (`claude/`, `codex/`).
 - Follow the repository's commit convention. Where it has none, use
   Conventional Commits. The subject is `type(scope): summary`: lowercase,
   imperative ("add", "fix"; never "added" or "fixes"), no full stop, 72
