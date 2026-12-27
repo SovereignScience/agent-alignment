@@ -1132,7 +1132,9 @@ gh repo view <owner>/<project folder>-lattice --json visibility --jq .visibility
 
 Set LATTICE_ROOT to the main project checkout, not its .lattice/ directory.
 Source task worktrees share that board. Run source Git commands from the
-source checkout and board Git commands with git -C <project>/.lattice.
+source checkout. On the owner's machine, board Git commands are the
+owner's, with git -C <project>/.lattice in a normal terminal; sessions
+use lattice.
 Both repositories stay under the existing project workspace grant; no
 additional project access is needed. If protected Git metadata blocks a
 necessary step, give the owner its exact command without widening policy.

@@ -22,7 +22,8 @@
 #   /etc/claude-code/hooks/                           guard_outward.py, tells_check.py, after_summary.sh,
 #                                                     fetch_allow.txt (never fetch_allow.local.txt)
 #   /etc/codex/requirements.toml                      the Codex profile, built from codex/config.snippet.toml,
-#                                                     with each such clone and entry read-only
+#                                                     with each such clone and entry read-only, and the
+#                                                     board's .lattice/.git neither read nor written
 #   ~/.claude/settings.json                           drops rules the managed layer replaces
 #   ~/.codex/config.toml                              default_permissions set to that profile
 #   ~/.config/agent-alignment/sentinel                made-up content for check_isolation.sh
@@ -151,8 +152,9 @@ managed["sandbox"]["filesystem"]["denyWrite"] += clones
 # when it syncs the board. .lattice and .worktrees are never tracked, so the
 # board and task worktrees stay writable. Claude Code writes an absolute path
 # outside the home folder as //path; Codex gets these as read entries, as it
-# gets the clones, except a tracked link: Codex would name its target, which is
-# named already.
+# gets the clones, with two exceptions. For a tracked link Codex would name the
+# target, which is named already. .lattice/.git is denied: a read entry would
+# open the board's private history to Codex in every project.
 listed = subprocess.run(["git", "-C", checkout, "ls-tree", "-z", "HEAD"], capture_output=True, text=True)
 if listed.returncode:
     stop("git could not list the tracked files of %s: %s" % (checkout, listed.stderr.strip()))
@@ -167,7 +169,8 @@ kit = tilde(checkout)
 kit_denied = [(kit if kit.startswith("~/") else "/" + kit) + "/" + name for name in names]
 managed["permissions"]["deny"] += [rule % path for path in kit_denied for rule in ("Edit(%s)", "Edit(%s/**)")]
 managed["sandbox"]["filesystem"]["denyWrite"] += kit_denied
-kit_reads = [kit + "/" + name for name in names if name not in links]
+board_git = kit + "/.lattice/.git"
+kit_reads = [kit + "/" + name for name in names if name not in links and name != ".lattice/.git"]
 (stage / "managed-settings.json").write_text(json.dumps(managed, indent=2) + "\n")
 
 # Local drop-in: it may only add denials, as lists of non-empty strings, plus
@@ -264,7 +267,7 @@ if codex.exists():
     wanted = [p for p, v in snippet_fs.items() if v == "deny" and not p.startswith(":")]
     wanted += local.get("sandbox", {}).get("filesystem", {}).get("denyRead", [])
     wanted += [e["path"] for e in local.get("sandbox", {}).get("credentials", {}).get("files", [])]
-    wanted = list(dict.fromkeys(wanted))
+    wanted = list(dict.fromkeys(wanted + [board_git]))
     ex = os.path.expanduser
     folders = [ex(p) for p in wanted if os.path.isdir(ex(p)) and not os.path.islink(ex(p))]
     def covered(path):

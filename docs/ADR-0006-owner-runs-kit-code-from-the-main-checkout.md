@@ -29,7 +29,9 @@ then read its inputs from the working folder.
 - The installer adds write denials, for Claude Code and Codex, on each
   tracked top-level entry of the main checkout, on its `.git`, and on
   the board's `.lattice/.git`, whose settings and hooks the owner's Git
-  runs when it syncs the board. `.lattice` and `.worktrees` are never
+  runs when it syncs the board. Codex cannot read `.lattice/.git`
+  either: its rules apply in every project, and the board's Git is the
+  owner's to run. `.lattice` and `.worktrees` are never
   tracked, so sessions still write the board and task worktrees.
 - A session can still move `.lattice`, Git folder and all, and put
   another Git folder in its place. The owner's scripts run Git in
@@ -87,12 +89,23 @@ then read its inputs from the working folder.
   `.git`, `.worktrees` and untracked top-level entries: no fetch, commit
   or ref change there or on the board.
 - A tracked top-level entry added later is denied at the next install.
-  An untracked one stays writable. For Codex, a tracked link is
-  protected only through its target: the link itself stays writable.
+  An untracked one stays writable, an `AGENTS.override.md` or
+  `CLAUDE.local.md` included; `git status` shows it.
+- A tracked link is protected only through its target: a session can
+  replace the link itself. So the top-level `AGENTS.md` is a file and
+  `CLAUDE.md` a file that imports it. The tracks' links lie inside
+  denied folders. A Claude Code window opened in a track folder treats
+  that import as external and loads it only once it is approved in a
+  terminal session; the main checkout is the folder to open.
 - Codex sessions in every project can read everything under the main
-  checkout's tracked top-level entries, its `.git` and `.lattice/.git`,
-  untracked and ignored files under them, unpushed task branches and the
-  board's history included. The rest of `.lattice` is never named.
+  checkout's tracked top-level entries and its `.git`, untracked and
+  ignored files under them and unpushed task branches included. They
+  cannot read the board's history; the rest of `.lattice` is never named.
+  The denial names one path, so it does not cover a board that a session
+  at the main checkout has moved.
+- In a Codex session at the main checkout, `git -C .lattice` finds no
+  board repository and answers for the source repository, whose `.git`
+  is read-only there. Sessions use the `lattice` command instead.
 - The pin is checked before each Git command on the board, not held
   during it. A session that swaps `.lattice` between the two is not
   caught, and the first pin trusts the folder it finds. The owner ends
@@ -120,4 +133,4 @@ in `swe/scripts/test_finish_batch.py`, and
 `swe/tools/lattice-review/test_merge_approved.py`. After an install, a
 fresh session of each client at the main checkout cannot write, rename
 or delete `swe` or anything in `.git` or `.lattice/.git`, and can write
-the rest of `.lattice`.
+the rest of `.lattice`. Codex cannot read `.lattice/.git`.
