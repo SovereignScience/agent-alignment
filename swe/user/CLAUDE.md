@@ -455,9 +455,9 @@ When the repository has a `.lattice/` board and `lattice` is installed:
 - Keep each board in its own private Git repository at the project's .lattice/
   directory, ignored by source Git. Set LATTICE_ROOT to the main project
   checkout; source task worktrees share that board. Run source Git from
-  the source checkout and board Git with git -C .lattice from the main
-  checkout. The existing project workspace covers both; never widen access
-  to other projects.
+  the source checkout. On my machine the board's Git is mine to run: where
+  the sandbox hides .lattice/.git, git -C .lattice answers for the source
+  repository. Never widen access to other projects.
 - Commit a board only when I ask. Private-remote creation and pushing are
   mine; never include board data in a source commit. Stop when the
   selected task is complete.

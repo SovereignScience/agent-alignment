@@ -53,8 +53,8 @@ status line, its own drift-check script.
 ```
 agent-alignment/
 ├── README.md                         # this file (router)
-├── CLAUDE.md                         # repo-level conventions (router)
-├── AGENTS.md                         # symlink to CLAUDE.md
+├── AGENTS.md                         # repo-level conventions (router)
+├── CLAUDE.md                         # imports AGENTS.md
 ├── CONTRIBUTING.md                   # PR rubric (both tracks)
 ├── .claude/                          # SessionStart hook, status line, cloud-session guard and push
 │

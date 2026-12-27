@@ -169,18 +169,19 @@ class Installer(unittest.TestCase):
     def test_the_main_checkout_is_named_read_only_for_both_clients(self):
         # The kit's main checkout outside the home folder and inside it. Its tracked top-level entries,
         # .git and the board's .lattice/.git are named; an untracked entry, .lattice and .worktrees are not.
-        # A tracked link, AGENTS.md, is named for Claude Code only: Codex would resolve it to CLAUDE.md, which
-        # it already names.
+        # A tracked link, linked.md, is named for Claude Code only: Codex would resolve it to CLAUDE.md, which
+        # it already names. Codex applies its rules in every project, so it is denied the board's private
+        # history, not given it to read.
         inside = self.home / "kit"
         self.kit(inside)
-        names = (".claude", "AGENTS.md", "CLAUDE.md", "docs", "swe", ".git", ".lattice/.git")
+        names = (".claude", "AGENTS.md", "CLAUDE.md", "docs", "linked.md", "swe", ".git", ".lattice/.git")
         where = lambda path: os.path.realpath(str(self.home) + path[1:] if path.startswith("~/") else path)
         for checkout, claude, codex in ((self.repo, "/" + str(self.repo), str(self.repo)), (inside, "~/kit", "~/kit")):
             with self.subTest(checkout=claude):
-                for name in (".claude/settings.json", "CLAUDE.md", "docs/guide.md", "swe/tool.sh"):
+                for name in (".claude/settings.json", "AGENTS.md", "CLAUDE.md", "docs/guide.md", "swe/tool.sh"):
                     (checkout / name).parent.mkdir(parents=True, exist_ok=True)
                     (checkout / name).write_text("tracked\n")
-                (checkout / "AGENTS.md").symlink_to("CLAUDE.md")
+                (checkout / "linked.md").symlink_to("CLAUDE.md")
                 self.git("add", ".", repo=checkout)
                 self.git("commit", "-q", "-m", "kit files", repo=checkout)
                 (checkout / "notes.txt").write_text("untracked\n")
@@ -195,9 +196,17 @@ class Installer(unittest.TestCase):
                                   if path.startswith(claude + "/")}, {claude + "/" + name for name in names})
                 fs = self.requirements()["permissions"]["alignment_workstation"]["filesystem"]
                 self.assertEqual({path: access for path, access in fs.items() if path.startswith(codex + "/")},
-                                 dict.fromkeys((codex + "/" + name for name in names if name != "AGENTS.md"), "read"))
+                                 {**dict.fromkeys((codex + "/" + name for name in names if name != "linked.md"), "read"),
+                                  codex + "/.lattice/.git": "deny"})
                 self.assertEqual([path for path in fs if where(path) == where(codex + "/CLAUDE.md")],
                                  [codex + "/CLAUDE.md"])
+
+    def test_the_kit_s_own_top_level_instruction_files_are_not_links(self):
+        # A sandbox protects a link's target, so a session could put another file in the link's place.
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            with self.subTest(name=name):
+                self.assertFalse((SWE.parent / name).is_symlink())
+        self.assertEqual((SWE.parent / "CLAUDE.md").read_text(), "@AGENTS.md\n")
 
     def test_managed_read_access_keeps_shell_github_and_write_credentials_closed(self):
         code, out = self.run_installer(apply=True, AGENT_GITHUB_READ_TOKEN="made-up-read-token")
