@@ -96,7 +96,11 @@ committer's Git name and email, the login and hostname, the folders beside
 the main checkout whose names the tracked files do not already hold, and
 `~/.config/agent-alignment/privacy-names`, one name a
 line, when it exists. Every new binary, images included, waits for its blob
-id in `.privacy-allow` after someone has looked at it.
+id in `.privacy-allow` after someone has looked at it. The author and
+committer email of each commit must be an example address or one listed
+there, such as your GitHub noreply address. Git runs no pre-commit hook for
+a cherry-pick, revert, rebase, `git am` or clean merge, so the addresses on
+those commits are checked at push.
 A value that is public anyway goes in `.privacy-allow` as a line
 `<path> <value>`, which accepts it in that one file; a line that does not
 start with a file is refused. pre-push judges a push by the `.privacy-allow`
@@ -105,7 +109,7 @@ findings only they accept, and asks for a y. A first push to a remote this
 clone never fetched, such as a new mirror, checks every commit, and refuses a
 value in a file since moved or deleted, because each line names a file at the
 tip. It
-does not see an annotated tag's message, or anything pushed from a clone
+does not see an annotated tag's message or tagger, or anything pushed from a clone
 without these hooks or by cloud_push.sh.
 
 Install the hooks with the files they import beside them:

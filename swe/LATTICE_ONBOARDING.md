@@ -277,10 +277,15 @@ apply`, from the kit's main checkout.
 Whoever runs a kit signs its releases, in their own terminal. Sessions
 cannot read the key or reach the SSH agent, so they cannot sign.
 
-Once, from the kit's main checkout, tell Git to sign that kit's tags
-with your SSH key, and add your own line to your allowed signers file:
+Once, from the kit's main checkout, give the kit a commit email that is
+public anyway, tell Git to sign that kit's tags with your SSH key, and
+add your own line to your allowed signers file. The address is your
+GitHub noreply address from github.com/settings/emails. List it in the
+kit's `.privacy-allow` too, as `.privacy-allow <address>`; the privacy
+check refuses any other:
 
 ```
+git config user.email <your GitHub noreply address>
 git config gpg.format ssh
 git config user.signingkey <path to your public SSH key>
 mkdir -p ~/.config/agent-alignment
@@ -289,7 +294,7 @@ ssh-keygen -lf <path to your public SSH key>
 ```
 
 Git signs with the private key for that public key, from the SSH agent
-or from the file beside it. The line the fourth command writes is your
+or from the file beside it. The line the fifth command writes is your
 public key line, and the last command prints its fingerprint. Where
 others take your releases, print both in the kit's README, as the kit
 owner does.
