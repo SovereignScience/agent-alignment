@@ -73,7 +73,7 @@ harm, worst first, and leave unpolished what a fix would rewrite.
 1. Design. Does the change belong here, and does it fit the system
    around it?
 2. Behaviour. Does it do what the request needs, for its user and for
-   the next developer, in the failure and edge cases too?
+   the next developer, and stop with a clear error when a step fails?
 3. Complexity. Can a reader follow it quickly? Is anything built for a
    need that does not exist yet?
 4. Tests. Would they fail if the code were wrong? A bug-fix test must

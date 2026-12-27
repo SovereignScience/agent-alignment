@@ -85,7 +85,8 @@ check, not evidence.
   and does it fit the code around it? The Reviewing part of `CRAFT.md` has
   the questions. Report what you find by harm.
 - Correctness, stated requirements, compatibility, security,
-  resource handling, concurrency and failure behaviour, where they apply.
+  resource handling and concurrency, where they apply. When a step fails,
+  stopping with a clear error is correct behaviour.
 - Decisions: a change that goes against an accepted decision record is
   a P1, unless it carries a proposed record that supersedes it. A new
   choice that is hard to undo, with no record drafted, is a P2.
@@ -121,6 +122,8 @@ check, not evidence.
 - Optional refactoring, architectural preference or unrelated hardening.
 - Anything the formatter or linter already reports.
 - A finding you cannot tie to a concrete triggering condition.
+- Missing recovery or resume after a rare failure. Park it, as Output
+  says.
 - A finding you did not try to disprove. Read the caller or run the
   check first, and drop what does not survive.
 
@@ -135,19 +138,23 @@ Example of a P3: "the two parsers in io.py could share a helper."
 3. Findings, highest grade first, each in these five lines:
 
        Where: <file and line>
-       What happens: <the triggering condition and the consequence>
+       What happens: <the trigger, how it arises in normal use, and the consequence>
        Confirmed by: <the command, test or reading that shows it>
        Fix: <the smallest adequate correction, only if it is plainly right>
        Priority: <P0 to P3, and the harm that puts it there>
 
-   Grade by harm and likelihood. A retry lowers the grade only if it
-   restores the outcome with no material harm, exposure, data loss
-   or failed requirement.
+   Grade by harm and likelihood. Park a failure outside the main workflow
+   when it stops with a clear error and a rerun puts everything right,
+   unless a stated requirement covers it, it has happened, is routine in
+   normal use or can be caused on purpose by an attacker. Data or money
+   gone for good, an exposed secret and a failure nobody is told about are
+   graded. A parked case gets one line under its own heading, Parked: the
+   trigger, what the user sees and the fix if it happens. It holds nothing.
 
    - P0: harm now. Lost or exposed data, a security hole that can be
      used, a main path that is broken.
-   - P1: wrong behaviour, a failed acceptance criterion, or a risk that
-     is hard to undo.
+   - P1: wrong behaviour in normal use, a failure nobody is told about, a
+     failed acceptance criterion, or a risk that is hard to undo.
    - P2: a real gap that does not make this change wrong: a stated
      behaviour with no test, a rule that contradicts another, a route
      the sandbox covers and the code does not.

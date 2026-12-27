@@ -66,7 +66,8 @@ on a whim, and refactors smuggled inside bug fixes.
 
 7. No error handling for impossible cases. Trust internal code and
    framework guarantees. Validate at system boundaries (user input,
-   external APIs) only.
+   external APIs) only. A rare failure that a rerun puts right gets a
+   clear error and a stop, not recovery code.
 
 8. Don't design for hypotheticals. Three similar lines beat a
    premature abstraction. Don't add config knobs no one uses or feature

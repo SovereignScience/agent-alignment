@@ -90,8 +90,8 @@ The Arbiter produces the final reply. Its rules:
 1. CITE EVIDENCE. Every approval and every objection points to
    a file:line, a test name, or a measurement. No "this looks fine"
    without something specific.
-2. NAME SEVERITY. Each finding is graded P0 to P3 by its harm.
-   Bugs are bugs. Nits are nits. Do not soften a P1 into a P2 to
+2. NAME SEVERITY. Each finding is graded P0 to P3, or parked, as
+   `code-reviewer.md` says. Do not soften a P1 into a P2 to
    keep the merge moving.
 3. ORDER BY SEVERITY. Highest grade first. The user should see
    the worst thing first, not last.
@@ -104,7 +104,7 @@ The Arbiter produces the final reply. Its rules:
    it. Otherwise: "Tests not run; would need `pytest tests/auth/`
    to confirm."
 6. CALIBRATE PROPORTIONALLY. A formatting nit gets a one-line
-   note. A reproducible bug gets a P1 entry with a fix
+   note. A bug in normal use gets a P1 entry with a fix
    direction. The Arbiter's job is to be honest *and proportional*,
    not honest *and contrarian*.
 7. DECISION RETURNED TO THE USER (OR THE NEXT SPECIALIST).

@@ -499,10 +499,10 @@ One board for <project> at <path>: <what it covers, one or two sentences>.
 
   | | build: the first version that works | lock down: before and in production |
   |---|---|---|
-  | Scope | one path that works end to end for the first user | every path a user can reach, and each failure case |
+  | Scope | one path that works end to end for the first user | every path a user reaches in normal use, and each failure on record |
   | Options, settings, abstractions | none until a second use exists | only where an operator needs one |
-  | Error handling | fail loudly where it happens | recovery, and messages a user can act on |
-  | Tests | the acceptance criteria and each fixed bug | also failure paths, upgrade and rollback |
+  | Error handling | fail loudly where it happens | the same, with messages a user can act on |
+  | Tests | the acceptance criteria and each fixed bug | also upgrade and rollback |
   | Performance | only what a user would notice | measured against a named budget |
   | Docs | how to run it | also how to deploy, recover and roll back |
   | Old data and old callers | kept only where real data or users exist | kept, with a tested migration |
@@ -545,6 +545,17 @@ One board for <project> at <path>: <what it covers, one or two sentences>.
   in the plan, so the owner can pull any of it back. Before a task goes
   to in_review, ask whether the stage needs it at all; if it does not,
   say so in one line and propose parking it.
+- Parked cases: a rare failure that the user rules say to park gets no
+  code, test, review or task of its own. Add one comment on the board's
+  "Parked cases" task, or on the current task until the owner approves one:
+
+      Parked: <what has to go wrong>
+      User sees: <the error, and what to do before a rerun>
+      Fix if it happens: <one line>
+
+  Search that task before you fix a reported failure. When a parked case
+  happens, comment there with the date and the output, and propose the
+  fix to the owner.
 - Parking: a task that does not make the cut is archived, not left in
   backlog or review: a note that starts "Cut:" and says what would bring
   it back, then `lattice archive <ID>`. It keeps its record and returns
@@ -799,7 +810,10 @@ One board for <project> at <path>: <what it covers, one or two sentences>.
   source. Every choice left to the owner has options and a
   recommendation, and a choice that is cheap to undo is already taken
   and listed under Assumptions.
-- Keeping review small: use the code reviewer's P0 to P3 grades.
+- Keeping review small: use the code reviewer's P0 to P3 grades and its
+  test for parked cases, on outside reviews too. A finding that test
+  parks holds nothing. The handover names each one a reviewer graded P0
+  or P1, its grade and why it is parked, so the owner can overrule it.
   Confirmed P0 and P1 hold a merge. P2 holds only in lock down on a
   path a user reaches. P3 never holds. Give the evidence. Unconfirmed
   findings hold nothing. Defer other findings in one line each unless
@@ -932,9 +946,10 @@ to say, write "none" and the reason in one line.
 - Behaviour: what must be true afterwards, one item per case the change
   must handle, most important first, with the cases the first usable
   version needs marked. Each gives the situation, what happens, the
-  expected result and how a reviewer can see it. Include the failure
-  cases, such as bad input or a step that stops part way. The builder
-  builds this list and nothing beyond it.
+  expected result and how a reviewer can see it. Include bad input. A
+  step that fails stops with a clear error; list a failure as its own
+  case only when the user rules say to handle it now. The builder builds
+  this list and nothing beyond it.
 - Acceptance criteria: the task's criteria, worded as "Description
   shape" says and each added with lattice criterion add. For a bug, one
   names the test that fails today: required where the bug can be
