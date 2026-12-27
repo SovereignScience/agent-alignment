@@ -14,8 +14,10 @@ first) on every run, even where an approval is already recorded, and
 records a yes as a review bound to those commits, in the form the review
 section and merge_approved.py read; --record writes the IDs answered yes. An open review thread is shown first and can be
 resolved there; a task with a thread left open is not approved. evidence
-asks once, then records the note on each named criterion that has none yet
-and whose task is in the pushed integration branch. close marks done
+shows each named criterion's text, asks once, then records the note on each
+that is not met for that text yet and whose task is in the pushed
+integration branch. A criterion or task that changed while you were
+answering is left as it is, for a fresh run. close marks done
 every task the review section would let you mark done, and says why for the
 rest; where a task's flag still asks you something it shows the flag and
 closes the task only if you clear it there. summary says where each task stands, and branches prints each task's
@@ -167,33 +169,50 @@ def approve(board, sids, ask, say=print):
     return approved
 
 
+def evidence_due(board, sid, criterion):
+    """(the criterion as the board holds it now, why it is not met or None,
+    why its evidence cannot be recorded or None)."""
+    task = board.task(sid)
+    entry = next((c for c in task.get("acceptance_criteria", []) if c["id"] == criterion), None)
+    if not entry:
+        sys.exit("owner_review: %s has no criterion %s" % (sid, criterion))
+    why = lr.unmet_criteria(task, board.comments(sid)).get(criterion)
+    if not why:
+        return entry, None, "already has evidence"
+    if lr.resolve_range(board.repo, task, "refs/remotes/origin/" + board.main)["mode"] == "branch":
+        return entry, why, "not recorded, the task is not in origin/%s yet" % board.main
+    return entry, why, None
+
+
 def evidence(board, pairs, note, ask, say=print):
-    """Ask once, naming the tasks, criteria and actor, before recording the
-    note on each named criterion that has none yet."""
-    todo = []
+    """Show why each criterion is not met, and its text, and ask once, naming the
+    tasks, criteria and actor, before recording the note on each that still
+    stands as it was shown."""
+    todo, shown = [], []
     for pair in dict.fromkeys(pairs):
         sid, _, criterion = pair.partition(":")
-        task = board.task(sid)
-        if criterion not in {c["id"] for c in task.get("acceptance_criteria", [])}:
-            sys.exit("owner_review: %s has no criterion %s" % (sid, criterion))
-        if any(criterion in (ref.get("criterion_ids") or []) for ref in task.get("evidence_refs", [])):
-            say("%s %s: already has evidence" % (sid, criterion))
+        due = entry, why, refusal = evidence_due(board, sid, criterion)
+        if refusal:
+            say("%s %s: %s" % (sid, criterion, refusal))
             continue
-        if lr.resolve_range(board.repo, task, "refs/remotes/origin/" + board.main)["mode"] == "branch":
-            say("%s %s: not recorded, the task is not in origin/%s yet" % (sid, criterion, board.main))
-            continue
-        todo.append((sid, criterion))
+        todo.append((sid, criterion, due))
+        shown.append("    %s %s (%s): %s" % (sid, criterion, why, entry["outcome"]))
     if not todo:
         return
     say("evidence note: %s" % note)
+    for line in shown:
+        say(line)
     try:
-        answer = ask("    Record it as %s on %s? [y/N] " % (board.actor, ", ".join("%s %s" % pair for pair in todo))).strip().lower()
+        answer = ask("    Record it as %s on %s? [y/N] " % (board.actor, ", ".join("%s %s" % item[:2] for item in todo))).strip().lower()
     except EOFError:
         answer = ""
     if answer != "y":
         say("no evidence recorded")
         return
-    for sid, criterion in todo:
+    for sid, criterion, due in todo:
+        if evidence_due(board, sid, criterion) != due:
+            say("%s %s: not recorded, it changed while you were answering; run evidence again" % (sid, criterion))
+            continue
         board.write("comment", sid, note, "--role", "validation", "--criterion", criterion)
         say("%s %s: evidence recorded" % (sid, criterion))
 
@@ -223,6 +242,11 @@ def close(board, sids, ask, say=print):
                 answer = ""
             if answer != "y":
                 say("%s: left open: its flag is not cleared" % sid)
+                continue
+            now = board.task(sid)
+            if (any(now.get(key) != task.get(key) for key in ("status", "needs_human", "acceptance_criteria"))
+                    or lr.completion_block(board.repo, now, board.main, board.comments(sid))):
+                say("%s: left open: it changed while you were answering; run close again" % sid)
                 continue
             board.write("needs-human", sid, "--clear", "--note", "Cleared by the owner in the terminal when closing the task.")
         board.write("status", sid, "done", "--no-auto-review")

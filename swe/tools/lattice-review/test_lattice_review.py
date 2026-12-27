@@ -602,6 +602,25 @@ class PureTests(RepoFixture):
         self.assertIn("for AC-1 says it is not met", lr.criteria_block(task, [in_a_reply]))
         self.assertIsNone(lr.criteria_block(task, [note(1, "The earlier wording, with no verdict word.", ["AC-1", "AC-2"])]))
 
+    def test_evidence_recorded_before_a_criterion_was_revised_does_not_count(self):
+        def note(second, number, body):
+            return {"id": "ev_%d" % number, "body": body, "criterion_ids": ["AC-1"], "deleted": False,
+                    "created_at": "2026-01-01T00:00:0%dZ" % second, "replies": []}
+        text = "The page loads in both clients."
+        revisions = [{"revision": 1, "outcome": "The page loads in one client.", "event_id": "ev_1",
+                      "changed_at": "2026-01-01T00:00:01Z"},
+                     {"revision": 2, "outcome": text, "event_id": "ev_5", "changed_at": "2026-01-01T00:00:03Z"}]
+        task = {"acceptance_criteria": [{"id": "AC-1", "retired": False, "outcome": text, "revisions": revisions}],
+                "evidence_refs": [{"id": "ev_2", "criterion_ids": ["AC-1"]}]}
+        old = note(2, 2, "Met: the page loads in one client.")
+        for earlier in ([old], [], [old, note(3, 4, "Met: posted just before the revision.")]):
+            block = lr.criteria_block(task, earlier)
+            self.assertIn('the evidence for AC-1 was recorded before AC-1 was revised; it now reads: "%s"' % text, block)
+        for later in (note(3, 6, "Met: posted just after the revision."), note(4, 7, "Met: both clients load it.")):
+            self.assertIsNone(lr.criteria_block(task, [old, later]))
+        self.assertIn("the newest evidence note for AC-1 says it is not met",
+                      lr.criteria_block(task, [old, note(4, 7, "Not met: Codex has not run it.")]))
+
     def test_review_notes_are_split_by_file_and_line_without_the_appended_instructions(self):
         message = ("# Code Review Feedback\n\n**Diff:** static-patch\n\n## README.md\n\n### Line 239 (new)\n"
                    "why do we need this change?\n\nsecond paragraph\n\n### File Comment\nwhere are the replies?\n\n"

@@ -1011,23 +1011,45 @@ def landing_block(repo, main, shas):
     return None
 
 
+def unmet_criteria(task, comments):
+    """Each open acceptance criterion that is not met for its current text,
+    with why: "missing" (no evidence), "revised" (none since its last
+    revision) or "not met" (the newest linked note opens with "Not met").
+    A note and a revision in the same second are told apart by their event
+    IDs, which sort by time."""
+    evidenced = {cid for ref in task.get("evidence_refs", []) for cid in ref.get("criterion_ids") or []}
+    notes = [n for c in comments for n in [c] + list(c.get("replies") or []) if not n.get("deleted")]
+    newest = {}
+    for n in sorted(notes, key=lambda n: (n.get("created_at") or "", n.get("id") or "")):
+        for cid in n.get("criterion_ids") or []:
+            newest[cid] = n
+    unmet = {}
+    for criterion in task.get("acceptance_criteria", []):
+        cid, note = criterion["id"], newest.get(criterion["id"])
+        if criterion.get("retired"):
+            continue
+        revised = (criterion.get("revisions") or [])[1:]
+        if cid not in evidenced:
+            unmet[cid] = "missing"
+        elif revised and (not note or (note["created_at"], note["id"]) < (revised[-1]["changed_at"], revised[-1]["event_id"])):
+            unmet[cid] = "revised"
+        elif note and (note.get("body") or "").lstrip().lower().startswith("not met"):
+            unmet[cid] = "not met"
+    return unmet
+
+
 def criteria_block(task, comments=()):
     """Why the task's open acceptance criteria are not all evidenced, or None.
     An install or deploy is written as a criterion, so its evidence is what
-    lets the task close. A note linked to a criterion counts for it unless
-    the newest such note opens with "Not met": saying a criterion is still
-    open must not close it."""
-    evidenced = {cid for ref in task.get("evidence_refs", []) for cid in ref.get("criterion_ids") or []}
-    wanted = [c["id"] for c in task.get("acceptance_criteria", []) if not c.get("retired")]
-    missing = [cid for cid in wanted if cid not in evidenced]
+    lets the task close."""
+    unmet = unmet_criteria(task, comments)
+    missing, revised, open_ones = ([cid for cid in unmet if unmet[cid] == why] for why in ("missing", "revised", "not met"))
     if missing:
         return "no evidence is recorded yet for %s; record it on the task, then Mark done" % ", ".join(missing)
-    notes = [n for c in comments for n in [c] + list(c.get("replies") or []) if not n.get("deleted")]
-    newest = {}
-    for n in sorted(notes, key=lambda n: n.get("created_at") or ""):
-        for cid in n.get("criterion_ids") or []:
-            newest[cid] = n.get("body") or ""
-    open_ones = [cid for cid in wanted if newest.get(cid, "").lstrip().lower().startswith("not met")]
+    if revised:
+        text = {c["id"]: c["outcome"] for c in task["acceptance_criteria"]}
+        return "; ".join('the evidence for %s was recorded before %s was revised; it now reads: "%s"' % (cid, cid, text[cid])
+                         for cid in revised) + "; record evidence for that text, then Mark done"
     if open_ones:
         return ("the newest evidence note for %s says it is not met; record what now meets it, then Mark done"
                 % ", ".join(open_ones))

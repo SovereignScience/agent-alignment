@@ -195,6 +195,67 @@ class OwnerReview(unittest.TestCase):
         self.assertEqual(orv.close(self.board, ["T-1"], ask=self.answers(), say=self.said.append), ["T-1"])
         self.assertEqual(self.status(), "done")
 
+    def test_evidence_is_recorded_again_after_not_met_or_a_revision(self):
+        self.lattice("criterion", "add", "T-1", "The page loads in one client.")
+        self.approve("y")
+        self.merge()
+        self.run_in(self.repo, LATTICE, "comment", "T-1", "Not met: it has not run.", "--role", "validation",
+                    "--criterion", "AC-1", "--actor", "agent:x")
+
+        def record(*answers):
+            orv.evidence(self.board, ["T-1:AC-1"], "Met: it ran.", ask=self.answers(*answers), say=self.said.append)
+        record("y")
+        self.assertIn("    T-1 AC-1 (not met): The page loads in one client.", self.said)
+        record()
+        self.assertEqual(self.said[-1], "T-1 AC-1: already has evidence")
+        self.assertEqual(len(self.validation_notes()), 2)
+        text = "The page loads in both clients."
+        self.lattice("criterion", "edit", "T-1", "AC-1", text, "--reason", "both clients are in use")
+        self.assertEqual(orv.close(self.board, ["T-1"], ask=self.answers(), say=self.said.append), [])
+        self.assertIn('AC-1 was revised; it now reads: "%s"' % text, self.said[-1])
+        self.said.clear()
+        record("y")
+        self.assertLess(self.said.index("    T-1 AC-1 (revised): " + text),
+                        self.said.index("    Record it as human:owner on T-1 AC-1? [y/N] "))
+        self.assertEqual(len(self.validation_notes()), 3)
+        self.assertEqual(orv.close(self.board, ["T-1"], ask=self.answers(), say=self.said.append), ["T-1"])
+
+    def during_the_question(self, *commands):
+        """An ask that runs board commands, as another session would, before the owner's y."""
+        def ask(prompt):
+            self.said.append(prompt)
+            for command in commands:
+                self.lattice(*command)
+            return "y"
+        return ask
+
+    def test_a_criterion_revised_during_the_evidence_question_gets_no_note(self):
+        self.lattice("criterion", "add", "T-1", "The page loads in one client.")
+        self.lattice("criterion", "add", "T-1", "It is installed.")
+        self.approve("y")
+        self.merge()
+        revise = self.during_the_question(("criterion", "edit", "T-1", "AC-1", "The page loads in both clients.", "--reason", "both are in use"))
+        orv.evidence(self.board, ["T-1:AC-1", "T-1:AC-2"], "Met: it ran.", ask=revise, say=self.said.append)
+        self.assertEqual([c["criterion_ids"] for c in self.validation_notes()], [["AC-2"]])
+        self.assertIn("T-1 AC-1: not recorded, it changed while you were answering; run evidence again", self.said)
+        self.assertEqual(orv.close(self.board, ["T-1"], ask=self.answers(), say=self.said.append), [])
+        self.assertEqual(self.status(), "in_review")
+
+    def test_a_task_changed_during_the_close_question_stays_open_with_its_flag(self):
+        self.lattice("criterion", "add", "T-1", "The page loads in one client.")
+        self.approve("y")
+        self.merge()
+        orv.evidence(self.board, ["T-1:AC-1"], "Met: it ran.", ask=self.answers("y"), say=self.said.append)
+        self.lattice("needs-human", "T-1", "Need: decide the name")
+        for changes in (
+                [("needs-human", "T-1", "--clear"), ("needs-human", "T-1", "Need: decide the colour")],
+                [("criterion", "edit", "T-1", "AC-1", "The page loads in both clients.", "--reason", "both are in use")]):
+            with self.subTest(changes=changes):
+                self.assertEqual(orv.close(self.board, ["T-1"], ask=self.during_the_question(*changes), say=self.said.append), [])
+                self.assertEqual(self.said[-1], "T-1: left open: it changed while you were answering; run close again")
+                self.assertEqual(self.status(), "in_review")
+                self.assertEqual(lr.find_task(self.repo, "T-1")["needs_human"]["reason"], "Need: decide the colour")
+
     def test_evidence_asks_once_naming_the_task_criterion_and_actor_before_it_records(self):
         self.lattice("criterion", "add", "T-1", "The checks pass on the integration branch after the merge.")
         self.lattice("criterion", "add", "T-1", "It is installed.")
