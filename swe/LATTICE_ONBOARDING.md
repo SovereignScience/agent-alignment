@@ -494,7 +494,8 @@ One board for <project> at <path>: <what it covers, one or two sentences>.
   out, not how safe the work is. The same at both stages: security,
   secrets, data loss, money, anything hard to undo, the guard and
   sandbox limits, a test for each behaviour changed and each bug fixed,
-  and honest claims about what was checked.
+  and honest claims about what was checked. A network project can stay
+  in build. Apply safeguards to the operation at either stage.
 
   | | build: the first version that works | lock down: before and in production |
   |---|---|---|
@@ -798,24 +799,18 @@ One board for <project> at <path>: <what it covers, one or two sentences>.
   source. Every choice left to the owner has options and a
   recommendation, and a choice that is cheap to undo is already taken
   and listed under Assumptions.
-- Keeping review small: a finding is graded P0 to P3 by its harm, as
-  the code reviewer's file defines them, and this rule decides what a
-  grade holds. P0 and P1 hold a merge. P2 holds it only in lock down, on
-  a path a user reaches. P3 never does. A P0 or P1 says what confirmed
-  it, and an unconfirmed one holds nothing. A finding that holds
-  nothing is not fixed in this task unless the fix only deletes
-  something, corrects a word or adds a test these rules already
-  require; it goes in the handover in one line,
-  below the findings that hold, and if it matters later it becomes a
-  task the owner authorizes. Each required reviewer runs once: fix what
-  holds, then the next reviewer reads the result. A fix made after the
-  last reviewer is named in the handover as not reviewed and starts no
-  new round. Tests
-  cover each behaviour in the acceptance criteria and each fixed bug,
-  nothing more; a request for another test names the behaviour left
-  unpinned. A thread gets two rounds: if the owner's note after the
-  second reply still disagrees, set one Need: flag that gives both
-  positions, and the owner decides.
+- Keeping review small: use the code reviewer's P0 to P3 grades.
+  Confirmed P0 and P1 hold a merge. P2 holds only in lock down on a
+  path a user reaches. P3 never holds. Give the evidence. Unconfirmed
+  findings hold nothing. Defer other findings in one line each unless
+  a deletion, word correction or already required test resolves them.
+  Each required reviewer runs once. Count an outside review only for
+  the role it independently covers on the same revision and scope.
+  Fix what holds before the next reviewer. Identify fixes after the
+  last review as unreviewed. They start no new round. For any extra
+  test, name the uncovered behaviour. If the owner still disagrees in
+  a note after the second reply on a thread, put both positions in
+  one Need flag.
 - How much review a change gets, by what it touches. Docs or a small
   fix: the author's own read, labelled as the author's. Other changes
   in behaviour: the owner's review in build, and in lock down the code
@@ -895,15 +890,11 @@ result wanted and leaves the way to build it to the plan.
 
 ## Plan shape
 
-A plan is what the owner approves, what the session that builds the
-change (the builder) works from and what the reviewer checks the result
-against. Every section is written for the owner, who did not watch the
-work and decides from it without asking; the reviewer and the builder
-read the same text. A plan is as long as the decision needs. When a
-plan cannot state its change and its checks plainly, or its Behaviour
-list holds cases the first usable version does not need, the task is
-too big: say where it splits, plan the first part and name the task
-that takes the rest.
+Give the owner, builder and reviewer one plan. Start with the first
+useful outcome and its check. If either is hard to state, narrow the
+work. For a small project, use two hours to a demonstration, five
+criteria or twice the estimated effort as cues to simplify. These are
+guides from one project. They require no timer, extra form or approval.
 
 For a small fix with no unresolved design choice, write only Need,
 Acceptance criteria, Steps and Coverage boundary. State the problem,
@@ -1170,9 +1161,7 @@ task records remain private unless the owner asks to share them.
 
 ### 4a. The first session
 
-A session new to a project should learn it before it takes a task. Give
-the first session this message. It reads and reports, and it creates
-only the tasks the message authorizes:
+Give the first session this message to map the project:
 
 ```
 Goal: learn this repository well enough that later sessions can take tasks
@@ -1208,24 +1197,18 @@ Report in the reply, short, in this order
   which worked here.
 - Gotchas: code that misleads, conventions nobody wrote down, what broke
   when you ran it.
-- Findings, ten at most: only what could break, leak, lose data or cost
-  money, or what stops an agent working here safely. Rank by impact against
-  effort, grade P0 to P3, give file:line and how you confirmed each. Skip
-  style.
+- State when the user outcome last worked on the target system or say
+  it is unverified. Lead with up to three priorities by impact and
+  effort. Include every material risk, grade P0 to P3 and give
+  file:line and evidence for each. Skip style.
 - What you checked and found sound.
 - Text I could add to AGENTS.md: only what the code does not show. And
   three or four one-word tags for the board.
 
-Then on the board. I authorize these and nothing else:
-- one task "Map the codebase" with your report attached;
-- one backlog task for each confirmed P0 to P2 finding, with acceptance
-  criteria and a description in this shape: Request, Scope, Owner,
-  Coverage boundary, Remaining: not started.
-Start none of them. Never write to the agent-alignment board; anything for
-the kit goes in your reply, for me to pass to the agent-alignment session.
-
-Done when: the report is in your reply, the tasks are in backlog, lattice
-doctor is clean, and you have listed what you did not look at.
+On this project's board, create only "Map the codebase" in backlog
+and attach the report. Create no tasks for findings. Leave kit issues
+in the reply and never write to the agent-alignment board.
+Finish with lattice doctor and list anything you could not check.
 ```
 
 The order (broad, then narrow, then one traced flow) and the request for

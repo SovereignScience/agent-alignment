@@ -140,7 +140,9 @@ Example of a P3: "the two parsers in io.py could share a helper."
        Fix: <the smallest adequate correction, only if it is plainly right>
        Priority: <P0 to P3, and the harm that puts it there>
 
-   Grade the harm, not the merge:
+   Grade by harm and likelihood. A retry lowers the grade only if it
+   restores the outcome with no material harm, exposure, data loss
+   or failed requirement.
 
    - P0: harm now. Lost or exposed data, a security hole that can be
      used, a main path that is broken.
