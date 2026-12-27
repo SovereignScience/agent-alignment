@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 import unittest
 
-SCRIPT = pathlib.Path(__file__).with_name("install_isolation.sh")
+SWE = pathlib.Path(__file__).resolve().parents[1]
 PROFILE = '''default_permissions = "workstation"
 
 [permissions.workstation]
@@ -62,11 +62,18 @@ class Installer(unittest.TestCase):
         (self.bin / "sudo").write_text(FAKE_SUDO)
         (self.bin / "sudo").chmod(0o755)
         self.repo = root / "checkout"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
-        self.git("commit", "-q", "--allow-empty", "-m", "start")
+        self.kit(self.repo)
 
-    def git(self, *args):
-        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Owner", "-c", "user.email=owner@example.com",
+    def kit(self, folder):
+        """A main checkout of its own with the parts of the kit the installer reads."""
+        subprocess.run(["git", "init", "-q", "-b", "main", str(folder)], check=True)
+        for name in (".claude", "codex", "scripts"):
+            shutil.copytree(SWE / name, folder / "swe" / name, ignore=shutil.ignore_patterns("__pycache__"))
+        self.git("add", "swe", repo=folder)
+        self.git("commit", "-q", "-m", "start", repo=folder)
+
+    def git(self, *args, repo=None):
+        subprocess.run(["git", "-C", str(repo or self.repo), "-c", "user.name=Owner", "-c", "user.email=owner@example.com",
                         *args], check=True)
 
     def tearDown(self):
@@ -76,12 +83,11 @@ class Installer(unittest.TestCase):
         parent = {key: value for key, value in os.environ.items() if key not in CA_NAMES}
         env = dict(parent, HOME=str(self.home), SWE_WORKSPACE=str(self.home / "projects"),
                    SWE_ETC=str(self.etc / "claude-code"), SWE_CODEX_ETC=str(self.etc / "codex"),
-                   SWE_MANAGED_LOCAL=str(self.local), PATH="%s:%s" % (self.bin, os.environ["PATH"]),
-                   GIT_DIR=str(self.repo / ".git"))
+                   SWE_MANAGED_LOCAL=str(self.local), PATH="%s:%s" % (self.bin, os.environ["PATH"]))
         env.update(extra)
         return env
 
-    def run_installer(self, codex=PROFILE, local=None, user=None, apply=False, cwd=None, **extra):
+    def run_installer(self, codex=PROFILE, local=None, user=None, apply=False, cwd=None, checkout=None, **extra):
         if codex is None:
             (self.home / ".codex/config.toml").unlink(missing_ok=True)
         else:
@@ -90,7 +96,8 @@ class Installer(unittest.TestCase):
             self.local.write_text(json.dumps(local))
         if user is not None:
             (self.home / ".claude/settings.json").write_text(json.dumps(user))
-        run = subprocess.run(["bash", str(SCRIPT)] + (["--apply"] if apply else []), env=self.env(**extra),
+        script = (checkout or self.repo) / "swe/scripts/install_isolation.sh"
+        run = subprocess.run(["bash", str(script)] + (["--apply"] if apply else []), env=self.env(**extra),
                              input="y\n", capture_output=True, text=True, timeout=120, cwd=cwd)
         return run.returncode, run.stdout + run.stderr
 
@@ -158,6 +165,39 @@ class Installer(unittest.TestCase):
         self.assertIn("~/projects/hidden/.agent-alignment (at or under a denied path)", out)
         self.assertNotIn(".agent-alignment", fs.get(":workspace_roots", {}))
         self.assertNotIn("fenced", out + json.dumps(managed) + json.dumps(fs))
+
+    def test_the_main_checkout_is_named_read_only_for_both_clients(self):
+        # The kit's main checkout outside the home folder and inside it. Its tracked top-level entries,
+        # .git and the board's .lattice/.git are named; an untracked entry, .lattice and .worktrees are not.
+        # A tracked link, AGENTS.md, is named for Claude Code only: Codex would resolve it to CLAUDE.md, which
+        # it already names.
+        inside = self.home / "kit"
+        self.kit(inside)
+        names = (".claude", "AGENTS.md", "CLAUDE.md", "docs", "swe", ".git", ".lattice/.git")
+        where = lambda path: os.path.realpath(str(self.home) + path[1:] if path.startswith("~/") else path)
+        for checkout, claude, codex in ((self.repo, "/" + str(self.repo), str(self.repo)), (inside, "~/kit", "~/kit")):
+            with self.subTest(checkout=claude):
+                for name in (".claude/settings.json", "CLAUDE.md", "docs/guide.md", "swe/tool.sh"):
+                    (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+                    (checkout / name).write_text("tracked\n")
+                (checkout / "AGENTS.md").symlink_to("CLAUDE.md")
+                self.git("add", ".", repo=checkout)
+                self.git("commit", "-q", "-m", "kit files", repo=checkout)
+                (checkout / "notes.txt").write_text("untracked\n")
+                subprocess.run(["git", "init", "-q", str(checkout / ".lattice")], check=True)
+                (checkout / ".worktrees/AA-1").mkdir(parents=True)
+                code, out = self.run_installer(apply=True, checkout=checkout)
+                self.assertEqual(code, 0, out)
+                managed = json.loads((self.etc / "claude-code/managed-settings.json").read_text())
+                self.assertEqual({rule for rule in managed["permissions"]["deny"] if claude + "/" in rule},
+                                 {rule % (claude + "/" + name) for name in names for rule in ("Edit(%s)", "Edit(%s/**)")})
+                self.assertEqual({path for path in managed["sandbox"]["filesystem"]["denyWrite"]
+                                  if path.startswith(claude + "/")}, {claude + "/" + name for name in names})
+                fs = self.requirements()["permissions"]["alignment_workstation"]["filesystem"]
+                self.assertEqual({path: access for path, access in fs.items() if path.startswith(codex + "/")},
+                                 dict.fromkeys((codex + "/" + name for name in names if name != "AGENTS.md"), "read"))
+                self.assertEqual([path for path in fs if where(path) == where(codex + "/CLAUDE.md")],
+                                 [codex + "/CLAUDE.md"])
 
     def test_managed_read_access_keeps_shell_github_and_write_credentials_closed(self):
         code, out = self.run_installer(apply=True, AGENT_GITHUB_READ_TOKEN="made-up-read-token")
@@ -617,7 +657,7 @@ class Installer(unittest.TestCase):
                 self.assertNotEqual(code, 0, out)
 
     def test_every_managed_hook_starts_with_an_absolute_interpreter(self):
-        managed = json.loads((SCRIPT.parent.parent / ".claude/managed-settings.example.json").read_text())
+        managed = json.loads((SWE / ".claude/managed-settings.example.json").read_text())
         commands = [h["command"] for event in managed["hooks"].values() for entry in event for h in entry["hooks"]]
         self.assertTrue(commands)
         for command in commands:
@@ -627,15 +667,36 @@ class Installer(unittest.TestCase):
         user = {"env": {"EXAMPLE_API_KEY": "made-up-user-value"},
                 "permissions": {"deny": ["Read(**/*token*)"], "additionalDirectories": [str(self.home)]}}
         codex = PROFILE + '\n[mcp_servers.example.env]\nTOKEN = "made-up-codex-value"\n'
-        (self.etc / "claude-code/managed-settings.json").write_text(json.dumps(
-            {"apiKeyHelper": "made-up-helper-value", "env": {"X": "made-up-env-value"},
-             "permissions": {"deny": ["Bash(git push *)"]}}))
         code, out = self.preview(codex=codex, user=user)
         self.assertEqual(code, 0, out)
-        for value in ("made-up-user-value", "made-up-codex-value", "made-up-helper-value", "made-up-env-value"):
+        for value in ("made-up-user-value", "made-up-codex-value"):
             self.assertNotIn(value, out)
         self.assertIn("remove permissions.deny Read(**/*token*)", out)
         self.assertIn("warning:", out)
+
+    def test_the_preview_shows_each_kind_of_managed_change(self):
+        code, out = self.run_installer(apply=True)
+        self.assertEqual(code, 0, out)
+        path = self.etc / "claude-code/managed-settings.json"
+        managed = json.loads(path.read_text())
+        deny = managed["permissions"]["deny"]
+        # A hook command, an MCP server address, an env value and a permission rule, each changed by hand.
+        changes = []
+        for table, key, made_up in ((managed["hooks"]["PreToolUse"][0]["hooks"][0], "command",
+                                     "/usr/bin/python3 -I /tmp/made-up-hook.py"),
+                                    (managed["allowedMcpServers"][0], "serverUrl", "https://made-up.example.com/mcp"),
+                                    (managed["env"], "XDG_CACHE_HOME", "/tmp/made-up-cache"),
+                                    (deny, deny.index("Bash(git push)"), "Bash(made-up rule)")):
+            changes.append((table[key], made_up))
+            table[key] = made_up
+        path.write_text(json.dumps(managed, indent=2) + "\n")
+        code, out = self.preview()
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        for wanted, installed in changes:
+            with self.subTest(wanted=wanted):
+                self.assertTrue(any(line.startswith("-") and installed in line for line in lines), out)
+                self.assertTrue(any(line.startswith("+") and wanted in line for line in lines), out)
 
     def test_local_paths_are_escaped_and_prerequisites_listed(self):
         (self.home / 'odd"name').write_text("")
@@ -676,41 +737,145 @@ class Installer(unittest.TestCase):
         self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
         self.assertFalse((self.etc / "codex/requirements.toml").exists())
 
+    def refused(self, reason, **extra):
+        """--apply stops with this reason and writes nothing; the preview still runs."""
+        code, out = self.run_installer(apply=True, **extra)
+        self.assertEqual(code, 1, out)
+        self.assertIn(reason, out)
+        self.assertIn("Nothing was written.", out)
+        self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
+        self.assertEqual((self.home / ".codex/config.toml").read_text(), PROFILE)
+        self.assertEqual(self.preview(**extra)[0], 0)
+
+    def push_main(self):
+        """main tracks an upstream at its own commit, as after a push and a fetch."""
+        self.git("remote", "add", "origin", str(self.repo))
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("branch", "-q", "--set-upstream-to", "origin/main")
+
+    def test_apply_installs_from_a_clean_pushed_main(self):
+        # A file, an executable in a folder, a link and a gitlink, which the gate skips.
+        (self.repo / "CLAUDE.md").write_text("kit\n")
+        (self.repo / "swe/tool.sh").write_text("#!/bin/sh\n")
+        (self.repo / "swe/tool.sh").chmod(0o755)
+        (self.repo / "AGENTS.md").symlink_to("CLAUDE.md")
+        (self.repo / "vendor").mkdir()
+        self.git("add", "CLAUDE.md", "swe/tool.sh", "AGENTS.md")
+        self.git("update-index", "--add", "--cacheinfo", "160000,%s,vendor" % ("1" * 40))
+        self.git("commit", "-q", "-m", "kit files")
+        self.push_main()
+        (self.repo / ".lattice").mkdir()
+        (self.repo / ".lattice/config.json").write_text("{}\n")
+        code, out = self.run_installer(apply=True)
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.etc / "claude-code/managed-settings.json").exists())
+
+    def test_apply_refuses_a_linked_worktree(self):
+        linked = self.repo.parent / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(linked))
+        self.refused("is a linked worktree", checkout=linked)
+
+    def test_apply_refuses_when_git_answers_for_another_checkout(self):
+        other = self.repo.parent / "other"
+        self.kit(other)
+        (self.repo / "swe/.claude/scripts/guard_outward.py").write_text("# changed after the commit\n")
+        self.refused("Git answers for %s, but the files to install are in %s/swe" % (other, self.repo),
+                     GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other))
+
+    def test_apply_refuses_a_tracked_file_that_differs_from_head(self):
+        # git status skips a file marked assume-unchanged or skip-worktree, so the gate compares contents with
+        # HEAD itself; a file or folder replaced by a link to a copy of it differs too.
+        names = ("CLAUDE.md", "assumed.md", "skipped.md", "linked.md", "docs/guide.md")
+        for name in names:
+            (self.repo / name).parent.mkdir(exist_ok=True)
+            (self.repo / name).write_text("committed\n")
+        self.git("add", *names)
+        self.git("commit", "-q", "-m", "kit files")
+        self.git("update-index", "--assume-unchanged", "assumed.md")
+        self.git("update-index", "--skip-worktree", "skipped.md")
+        copy, aside = self.repo.parent / "copy", self.repo.parent / "aside"
+        shutil.copytree(self.repo, copy, ignore=shutil.ignore_patterns(".git"))
+        for name, link in (("assumed.md", False), ("skipped.md", False), ("CLAUDE.md", False), ("linked.md", True),
+                           ("docs", True)):
+            with self.subTest(name=name):
+                path = self.repo / name
+                if link:
+                    path.rename(aside)
+                    path.symlink_to(copy / name)
+                else:
+                    path.write_text("changed after the commit\n")
+                try:
+                    self.refused("%s differs from HEAD" % path)
+                finally:
+                    if link:
+                        path.unlink()
+                        aside.rename(path)
+                    else:
+                        path.write_text("committed\n")
+
     def test_apply_refuses_a_checkout_whose_head_does_not_contain_main(self):
         self.git("branch", "older")
         self.git("commit", "-q", "--allow-empty", "-m", "newer rules")
         self.git("checkout", "-q", "older")
+        self.refused("is not on main; check out main")
+
+    def test_apply_refuses_another_branch_at_the_same_commit(self):
+        self.git("checkout", "-q", "-b", "other")
+        self.refused("is not on main; check out main")
+
+    def test_apply_refuses_staged_changes_the_files_do_not_show(self):
+        (self.repo / "CLAUDE.md").write_text("kit\n")
+        self.git("add", "CLAUDE.md")
+        self.git("commit", "-q", "-m", "kit files")
+        self.git("rm", "-q", "--cached", "CLAUDE.md")
+        self.refused("has staged changes")
+        self.git("reset", "-q")
+        (self.repo / "planted.md").write_text("not committed\n")
+        self.git("add", "planted.md")
+        self.refused("has staged changes")
+
+    def test_files_are_staged_where_sessions_cannot_write_and_removed(self):
+        private, seen = self.home / ".config/agent-alignment", self.home / "staged-from"
+        (self.bin / "sudo").write_text(FAKE_SUDO.replace("exec ", 'printf "%s\\n" "${args[@]}" >> "' + str(seen) + '"\nexec '))
         code, out = self.run_installer(apply=True)
-        self.assertEqual(code, 1, out)
-        self.assertIn("this checkout's HEAD does not contain main", out)
-        self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
-        self.assertEqual(self.preview()[0], 0)
+        self.assertEqual(code, 0, out)
+        staged = [line for line in seen.read_text().splitlines() if line.endswith("/guard_outward.py")][0]
+        self.assertTrue(staged.startswith(str(private) + "/work-"), staged)
+        self.assertEqual(list(private.glob("work-*")), [])
+
+    def test_kit_hooks_ignore_modules_in_the_project_folder(self):
+        project, marker = self.home / "projects", self.home / "planted-ran"
+        (project / "json.py").write_text("open(%r, 'w').close()\nraise SystemExit(97)\n" % str(marker))
+        (project / ".claude").mkdir()
+        (project / ".claude/settings.json").write_text("{}\n")
+        kit = SWE.parent
+        for hook, tool_input in (("swe/.claude/scripts/post_edit_verify.sh", {"file_path": ".claude/settings.json"}),
+                                 ("flourishing/.claude/scripts/post_edit_verify.sh", {"file_path": ".claude/settings.json"}),
+                                 ("flourishing/.claude/scripts/pre_bash_guard.sh", {"command": "ls"})):
+            with self.subTest(hook=hook):
+                run = subprocess.run(["bash", str(kit / hook)], input=json.dumps({"tool_input": tool_input}), cwd=project,
+                                     env=dict(os.environ, CLAUDE_PROJECT_DIR=str(project)), capture_output=True, text=True)
+                self.assertFalse(marker.exists())
+                self.assertEqual(run.returncode, 0, run.stderr)
+                if "command" not in tool_input:
+                    self.assertIn("settings.json is valid JSON", run.stdout)
 
     def test_apply_refuses_a_checkout_behind_the_fetched_upstream_of_main(self):
         self.git("commit", "-q", "--allow-empty", "-m", "newer rules")
-        self.git("remote", "add", "origin", str(self.repo))
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        self.git("branch", "-q", "--set-upstream-to", "origin/main")
+        self.push_main()
         self.git("reset", "-q", "--hard", "HEAD~1")
-        code, out = self.run_installer(apply=True)
-        self.assertEqual(code, 1, out)
-        self.assertIn("this checkout's HEAD does not contain refs/remotes/origin/main", out)
-        self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
+        self.refused("main is not at its fetched upstream")
 
-    def test_apply_goes_ahead_when_head_contains_the_fetched_upstream_of_main(self):
-        self.git("remote", "add", "origin", str(self.repo))
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        self.git("branch", "-q", "--set-upstream-to", "origin/main")
+    def test_apply_refuses_a_checkout_ahead_of_the_fetched_upstream_of_main(self):
+        self.push_main()
         self.git("commit", "-q", "--allow-empty", "-m", "local work")
-        code, out = self.run_installer(apply=True)
-        self.assertEqual(code, 0, out)
+        self.refused("main is not at its fetched upstream; push or pull main")
 
-    def test_apply_goes_ahead_when_main_tracks_an_upstream_never_fetched(self):
+    def test_apply_refuses_when_main_tracks_an_upstream_never_fetched(self):
         self.git("remote", "add", "origin", str(self.repo))
         self.git("config", "branch.main.remote", "origin")
         self.git("config", "branch.main.merge", "refs/heads/main")
-        code, out = self.run_installer(apply=True)
-        self.assertEqual(code, 0, out)
+        self.refused("main's upstream was never fetched")
 
     def test_a_managed_file_with_the_right_content_but_wrong_mode_is_reinstalled(self):
         code, out = self.run_installer(apply=True)

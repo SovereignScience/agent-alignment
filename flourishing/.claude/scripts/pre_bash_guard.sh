@@ -4,7 +4,7 @@
 set -euo pipefail
 
 input="$(cat)"
-if ! cmd="$(printf '%s' "$input" | python3 -c 'import json,sys
+if ! cmd="$(printf '%s' "$input" | /usr/bin/python3 -I -c 'import json,sys
 command=json.load(sys.stdin)["tool_input"]["command"]
 if not isinstance(command, str):
     raise TypeError("command is not text")

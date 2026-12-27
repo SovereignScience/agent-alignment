@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Create and remove a board task's worktrees. Run it yourself: sessions under
-# the managed profile cannot write Git metadata.
+# Create and remove a board task's worktrees, and run Git in one. Run it
+# yourself, from the main checkout: sessions under the managed profile cannot
+# write Git metadata.
 #
 #   task_worktree.sh add <ID> <slug> [--candidates 2|3]
 #   task_worktree.sh remove <ID> [--drop-unmerged] [--apply]
+#   task_worktree.sh git <ID>[-a|-b|-c] <git arguments>
 #
 # add makes .worktrees/<ID> on feature/<ID>-<slug> from the base branch. With
 # --candidates it makes .worktrees/<ID>-a, -b (and -c) on feature/<ID>-<slug>-a
@@ -16,6 +18,11 @@
 # candidates you did not pick are discarded, so run it after the merge. It
 # never runs git worktree prune.
 #
+# git runs Git in .worktrees/<ID>, or a candidate's, with the Git folder the
+# main checkout keeps for it in .git/worktrees. It never reads the worktree's
+# .git file, which a session can point at a Git folder whose settings or hooks
+# run a program; remove reads each worktree the same way.
+#
 # The base branch is --base <branch>, else git config lattice-review.base,
 # else main.
 set -euo pipefail
@@ -23,16 +30,35 @@ set -euo pipefail
 usage() {
     echo "usage: $0 add <ID> <slug> [--candidates 2|3] [--base <branch>]" >&2
     echo "       $0 remove <ID> [--drop-unmerged] [--apply] [--base <branch>]" >&2
+    echo "       $0 git <ID>[-a|-b|-c] <git arguments>" >&2
     exit 64
 }
 die() { echo "task_worktree: $*" >&2; exit 1; }
 
+# Git in .worktrees/<name>. Sessions can write .worktrees, so a link there is
+# refused: Git would write wherever it leads.
+tree_git() {
+    local name=$1 tree=$root/.worktrees/$1 admin=$common/worktrees/$1
+    shift
+    [ -d "$tree" ] || die "no worktree at $tree"
+    [ "$(cd "$tree" && pwd -P)" = "$(cd "$root" && pwd -P)/.worktrees/$name" ] \
+        || die "$tree leads through a link to another folder; Git was not run there"
+    [ -d "$admin" ] || die "no Git folder for $tree at $admin, so task_worktree.sh add did not make it"
+    git --git-dir="$admin" --work-tree="$tree" "$@"
+}
+
 [ $# -ge 2 ] || usage
 action=$1 id=$2
 shift 2
-[[ $id =~ ^[A-Z][A-Z0-9]{0,4}-[0-9]+$ ]] || die "a task ID looks like AA-12, not $id"
+[[ $id =~ ^[A-Z][A-Z0-9]{0,4}-[0-9]+(-[a-c])?$ ]] && [[ $action = git || -z ${BASH_REMATCH[1]} ]] \
+    || die "a task ID looks like AA-12, not $id"
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "not inside a git repository"
 root=$(dirname "$common")
+if [ "$action" = git ]; then
+    [ $# -ge 1 ] || usage
+    tree_git "$id" "$@"
+    exit
+fi
 base=$(git -C "$root" config --get lattice-review.base || echo main)
 slug="" candidates=0 drop=no apply=no
 if [ "$action" = add ]; then
@@ -81,12 +107,12 @@ remove)
             echo "keep    $tree: a link to another folder, not a worktree made here"
             continue
         fi
-        branch=$(git -C "$tree" rev-parse --abbrev-ref HEAD)
+        branch=$(tree_git "${tree##*/}" rev-parse --abbrev-ref HEAD)
         if [ "$branch" = HEAD ]; then
             echo "keep    $tree: no branch checked out"
         elif [[ $branch != feature/$id-* ]]; then
             echo "keep    $tree ($branch): not a branch of $id"
-        elif [ -n "$(git -C "$tree" status --porcelain)" ]; then
+        elif [ -n "$(tree_git "${tree##*/}" status --porcelain)" ]; then
             echo "keep    $tree ($branch): uncommitted changes"
         elif git -C "$root" merge-base --is-ancestor "$branch" "$base"; then
             echo "remove  $tree ($branch): merged into $base"

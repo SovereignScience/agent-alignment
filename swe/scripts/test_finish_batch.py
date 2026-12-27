@@ -13,7 +13,9 @@ import tempfile
 import termios
 import unittest
 
-SWE = pathlib.Path(__file__).resolve().parents[1]
+from test_board_update import plant_board_git
+
+SWE =pathlib.Path(__file__).resolve().parents[1]
 BASH = shutil.which("bash")
 LATTICE = shutil.which("lattice")
 SUITES = ("swe/.claude/scripts", "swe/scripts", "swe/tools/lattice-review", "flourishing/.claude/scripts")
@@ -35,6 +37,11 @@ echo "$PWD $*" >> "$HOME/board_update.log"
 """
 
 
+def pin(folder):
+    """The board Git folder's identity as the owner's scripts record it: inode and birth time."""
+    return subprocess.run(["stat", "-c", "%i:%W", str(folder)], capture_output=True, text=True, check=True).stdout.strip()
+
+
 @unittest.skipUnless(LATTICE, "lattice is not installed")
 class FinishBatch(unittest.TestCase):
     def setUp(self):
@@ -44,7 +51,8 @@ class FinishBatch(unittest.TestCase):
         self.home = top / "home"
         self.home.mkdir()
         (self.home / ".gitconfig").write_text("[user]\n\tname = Owner\n\temail = owner@example.com\n")
-        self.env = dict(os.environ, HOME=str(self.home), LATTICE_NO_UPDATE_CHECK="1")
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(HOME=str(self.home), LATTICE_NO_UPDATE_CHECK="1")
         self.env.pop("LATTICE_ROOT", None)
         self.origin, self.board_origin, self.root = top / "origin.git", top / "board.git", top / "kit"
         for bare in (self.origin, self.board_origin):
@@ -56,7 +64,7 @@ class FinishBatch(unittest.TestCase):
         self.write("swe/scripts/check_drift.sh", "exit 0\n")
         self.write("swe/scripts/switch_rules.sh", INSTALLER)
         self.write("swe/scripts/board_update.sh", BOARD_UPDATE)
-        for script in ("finish_batch.sh", "git_elsewhere.sh"):
+        for script in ("finish_batch.sh", "git_elsewhere.sh", "kit_files.sh"):
             shutil.copy(SWE / "scripts" / script, self.root / "swe/scripts" / script)
         for tool in ("lattice_review.py", "merge_approved.py", "owner_review.py"):
             shutil.copy(SWE / "tools/lattice-review" / tool, self.root / "swe/tools/lattice-review" / tool)
@@ -79,6 +87,7 @@ class FinishBatch(unittest.TestCase):
         self.run_in(self.board, "git", "remote", "add", "origin", str(self.board_origin))
         self.run_in(self.board, "git", "push", "-q", "-u", "origin", "main")
         self.git("config", "lattice-board.remote", str(self.board_origin))
+        self.git("config", "lattice-board.gitdir", pin(self.board / ".git"))
 
     def write(self, path, text):
         target = self.root / path
@@ -313,6 +322,51 @@ class FinishBatch(unittest.TestCase):
         self.assertIn("the board's push address changed", out)
         self.assertIn("STOP: the board was not pushed; it is committed here", out)
         self.assertEqual([self.git("rev-parse", "main", cwd=bare) for bare in (other, moved)], before)
+
+    def test_a_git_folder_put_in_place_of_the_pinned_one_stops_the_board_sync_before_git_runs_there(self):
+        marker = plant_board_git(self.board, self.tmp.name, self.run_in)
+        self.lattice("comment", "T-1", "noted before the batch")
+        code, out = self.finish("y\ny\n\n")
+        self.assertFalse(marker.exists(), marker.exists() and marker.read_text())
+        self.assertEqual(code, 1, out)
+        self.assertIn("STOP: %s/.lattice/.git is not the board Git folder pinned" % self.root, out)
+        self.assertIn("git -C %s config --unset lattice-board.gitdir" % self.root, out)
+        self.assertNotIn("== Phase 2", out)
+        shutil.rmtree(self.board)
+        self.board.with_name(".lattice.old").rename(self.board)
+        self.lattice("comment", "T-1", "noted with the board back")
+        code, out = self.finish("y\ny\n\n")
+        self.assertIn("STOP: main is not on the remote yet", out)
+        self.assertIn("board: on its remote at", out)
+        self.assertIn("== Phase 2", out)
+        self.assertEqual(self.git("rev-parse", "main", cwd=self.board_origin), self.git("rev-parse", "HEAD", cwd=self.board))
+        self.assertFalse(marker.exists())
+
+    def test_a_git_folder_the_owner_replaced_is_pinned_again_after_the_old_pin_is_removed(self):
+        self.board.rename(self.board.with_name(".lattice.old"))
+        self.run_in(self.root, "git", "clone", "-q", str(self.board_origin), ".lattice")
+        code, out = self.finish("")
+        self.assertEqual(code, 1, out)
+        self.assertIn("git -C %s config --unset lattice-board.gitdir" % self.root, out)
+        self.git("config", "--unset", "lattice-board.gitdir")
+        code, out = self.finish("n\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("STOP: %s/.lattice/.git was not pinned" % self.root, out)
+        self.assertNotIn("== Phase 2", out)
+        self.assertNotIn("lattice-board.gitdir", self.git("config", "--list"))
+        code, out = self.finish("y\ny\ny\n\n")
+        self.assertIn("STOP: main is not on the remote yet", out)
+        self.assertIn("board: on its remote at", out)
+        self.assertIn("== Phase 2", out)
+        self.assertEqual(self.git("config", "--get", "lattice-board.gitdir"), pin(self.board / ".git"))
+
+    def test_an_inherited_git_folder_stops_it_before_any_git_command(self):
+        self.env["GIT_DIR"] = str(self.origin)
+        code, out = self.finish("")
+        self.assertEqual(code, 1, out)
+        self.assertIn("STOP: GIT_DIR is set", out)
+        self.assertNotIn("== Phase", out)
+        self.assertEqual(list((self.home / ".config/agent-alignment").glob("work-*")), [])
 
     def test_uncommitted_work_in_the_main_checkout_stops_it_at_once(self):
         self.write("swe/scripts/check_drift.sh", "exit 0\n# edited\n")

@@ -1,8 +1,10 @@
 # Sourced by switch_rules.sh, for how a kit agent or slash command looks once
 # installed outside this folder, and by both scripts for the kit's Git hooks
 # and how they are told from another tool's. update_all.sh and
-# install_isolation.sh also take the owner's skip list from here. The caller
-# sets $swe to this kit's swe folder first.
+# install_isolation.sh also take the owner's skip list from here, and
+# install_isolation.sh and switch_rules.sh ask kit_installable before they
+# install. Those two and finish_batch.sh keep their working files in a
+# private_folder. The caller sets $swe to this kit's swe folder first.
 
 # The workspace folders the owner leaves out of every kit script, one name a
 # line. read_skip adds them to the caller's skip array, and fails when there is
@@ -15,6 +17,57 @@ read_skip() {
         line=${line#"${line%%[![:space:]]*}"} && line=${line%"${line##*[![:space:]]}"} && line=${line%/}
         [ -z "$line" ] || skip+=("$line")
     done < "$skip_file"
+}
+
+# Makes a new folder that sessions cannot write, unlike one in the usual
+# temporary folder, and prints its path. The caller removes it on exit.
+private_folder() {
+    local parent="$HOME/.config/agent-alignment"
+    mkdir -p -m 0700 "$parent" && mktemp -d "$parent/work-XXXXXX"
+}
+
+# Whether this kit may be installed: only from the main checkout, which
+# sessions cannot write, on main, with no tracked file changed and nothing
+# staged, at main's fetched upstream where it has one. Prints the reason and
+# fails otherwise; succeeds silently. Each tracked path is compared with HEAD
+# here rather than by git status, which index flags, core.ignoreStat and filters
+# can keep from seeing a change.
+kit_installable() {
+    local root top record meta path want
+    root="$(dirname "$(git -C "$swe" rev-parse --path-format=absolute --git-common-dir)")"
+    top="$(git -C "$swe" rev-parse --show-toplevel)"
+    if [ "$top" != "$root" ]; then
+        echo "$top is a linked worktree; run this from the main checkout, $root"
+        return 1
+    fi
+    # GIT_DIR and GIT_WORK_TREE can name another checkout than the one the
+    # installed files are read from.
+    if [ "$(cd -P "$swe" && pwd)" != "$(cd -P "$root" && pwd)/swe" ]; then
+        echo "Git answers for $root, but the files to install are in $swe; unset GIT_DIR and GIT_WORK_TREE, then rerun"
+        return 1
+    fi
+    while IFS= read -r -d '' record; do
+        meta=${record%%$'\t'*} path=$root/${record#*$'\t'}
+        case ${meta%% *} in
+            160000) continue ;;
+            040000) [ -d "$path" ] && [ ! -L "$path" ] ;;
+            120000) [ -L "$path" ] \
+                && [ "$(printf %s "$(readlink -- "$path")" | git -C "$root" hash-object --stdin)" = "${meta##* }" ] ;;
+            *) [ -f "$path" ] && [ ! -L "$path" ] \
+                && [ "$(git -C "$root" hash-object --no-filters -- "$path")" = "${meta##* }" ] ;;
+        esac || { echo "$path differs from HEAD; commit or drop the change, then rerun"; return 1; }
+    done < <(git -C "$root" ls-tree -r -t -z --full-tree HEAD)
+    wait $! || { echo "git could not list the tracked files of $root, so they cannot be vouched for"; return 1; }
+    git -C "$root" diff-index --cached --quiet --ignore-submodules=none HEAD -- \
+        || { echo "$root has staged changes; commit or unstage them, then rerun"; return 1; }
+    [ "$(git -C "$root" symbolic-ref -q HEAD)" = refs/heads/main ] \
+        || { echo "$root is not on main; check out main, then rerun"; return 1; }
+    if git -C "$root" config --get branch.main.merge >/dev/null; then
+        want="$(git -C "$root" rev-parse -q --verify 'main@{upstream}^{commit}')" \
+            || { echo "main's upstream was never fetched; fetch it, then rerun"; return 1; }
+        [ "$(git -C "$root" rev-parse HEAD)" = "$want" ] \
+            || { echo "main is not at its fetched upstream; push or pull main, then rerun"; return 1; }
+    fi
 }
 
 kit_mark="The kit's files that this names"

@@ -1,8 +1,10 @@
-"""merge_approved.py against a throwaway checkout, board and bare remote."""
+"""merge_approved.py against a throwaway checkout, board, bare remote and home folder."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import lattice_review as lr
 import merge_approved as ma
@@ -13,6 +15,10 @@ class MergeApproved(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.checks = Path(self.tmp.name, "home/.config/agent-alignment")
+        home = mock.patch.dict(os.environ, {"HOME": str(self.checks.parent.parent)})
+        home.start()
+        self.addCleanup(home.stop)
         self.origin = Path(self.tmp.name, "origin.git")
         self.repo = Path(self.tmp.name, "repo")
         git(self.tmp.name, "init", "-q", "--bare", "-b", "main", str(self.origin))
@@ -199,7 +205,30 @@ class MergeApproved(unittest.TestCase):
         self.assertEqual(self.remote_main(), pushed)
         with self.assertRaisesRegex(ma.Stop, "this check failed on %s" % pushed[:12]):
             ma.run_checks(self.repo, pushed, ["test -f untracked-marker"], self.said.append)
-        self.assertFalse((self.repo / ".worktrees" / ("check-" + pushed[:12])).exists())
+        self.assertEqual(list(self.checks.iterdir()), [])
+
+    def test_checks_run_where_sessions_cannot_write(self):
+        where = Path(self.tmp.name, "where")
+        ma.run_checks(self.repo, self.start, ["pwd > %s" % where], self.said.append)
+        self.assertEqual(Path(where.read_text().strip()).parent, self.checks.resolve())
+        self.assertEqual(self.checks.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(self.checks.iterdir()), [])
+        with self.assertRaisesRegex(ma.Stop, "this check failed"):
+            ma.run_checks(self.repo, self.start, ["false"], self.said.append)
+        self.assertEqual(list(self.checks.iterdir()), [])
+        # Where that folder cannot be made, the run stops as a failed check does.
+        self.checks.rmdir()
+        self.checks.write_text("not a folder\n")
+        with self.assertRaisesRegex(ma.Stop, "could not make a folder to run the checks in"):
+            ma.run_checks(self.repo, self.start, ["true"], self.said.append)
+
+    def test_a_folder_the_cleanup_cannot_remove_does_not_hide_the_checks_result(self):
+        self.addCleanup(lambda: [locked.chmod(0o700) for locked in self.checks.glob("check-*/locked")])
+        with self.assertRaisesRegex(ma.Stop, "this check failed"):
+            ma.run_checks(self.repo, self.start, ["mkdir locked && touch locked/file && chmod 500 locked && false"],
+                          self.said.append)
+        self.assertTrue(any(line.startswith("could not remove %s/check-" % self.checks) for line in self.said),
+                        self.said)
 
     def test_a_rerun_refuses_a_local_commit_it_would_not_make(self):
         self.approve("T-1", self.start, self.one)

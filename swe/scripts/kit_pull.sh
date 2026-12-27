@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Move a project's kit clone to one signed release, after saying what the move
-# changes. Run it yourself, from the top of the project:
+# changes. Run it yourself, from the top of the project, with the copy in the
+# kit's main checkout, never the clone's or a task worktree's:
 #
-#   bash .agent-alignment/swe/scripts/kit_pull.sh v1.2.0            that release
-#   bash .agent-alignment/swe/scripts/kit_pull.sh latest            the newest release the kit lists
-#   bash .agent-alignment/swe/scripts/kit_pull.sh --report latest   check and report; move nothing
+#   bash <agent-alignment>/swe/scripts/kit_pull.sh v1.2.0            that release
+#   bash <agent-alignment>/swe/scripts/kit_pull.sh latest            the newest release the kit lists
+#   bash <agent-alignment>/swe/scripts/kit_pull.sh --report latest   check and report; move nothing
 #
 # It works on ./.agent-alignment and nothing else, and never commits or pushes.
 # It refuses, leaving the clone on its commit: a clone with local changes; a tag
 # without an SSH signature by a key in ~/.config/agent-alignment/allowed_signers;
 # a signed tag served under another name; and, for latest, a release that is
 # not ahead of the clone. Run again with the same name, it changes nothing and
-# says so. Its checks hold only where sessions cannot write the clone.
+# says so. Git runs with the clone's own settings, so its checks hold only
+# where sessions cannot write the clone.
 # LATTICE_ONBOARDING.md, "Updating the kit in a project", has the procedure.
 #
 # Exit 0: moved, already there, or reported. Exit 1: STOP, with the reason.
@@ -24,7 +26,6 @@ stop() { echo "STOP: $*" >&2; exit 1; }
 number='(0|[123456789][0123456789]{0,8})'
 version="^v$number\\.$number\\.$number\$"
 
-# The checkout can replace this file, so Bash reads all of it before any runs.
 main() {
     local report=no asked tag signers="$HOME/.config/agent-alignment/allowed_signers"
     local clone changes ignored url listed name release signed target

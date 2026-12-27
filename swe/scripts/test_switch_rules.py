@@ -53,12 +53,14 @@ class SwitchRules(unittest.TestCase):
         self.context = self.repo / ".lattice/context.md"
         self.context.parent.mkdir()
         self.context.write_text("old context\n")
+        # Committed, since apply installs only from a clean checkout.
         self.template.write_text(self.template.read_text() + "- A rule this checkout adds.\n")
+        self.git("commit", "-q", "-m", "add a rule", "--", "swe/user/CLAUDE.md")
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
 
-    def switch(self, *args, workspace="projects"):
+    def switch(self, *args, workspace="projects", answers="y\ny\n"):
         env = dict(os.environ, HOME=str(self.home),
                    SWE_ETC=str(self.etc / "claude-code"), SWE_CODEX_ETC=str(self.etc / "codex"),
                    PATH="%s:%s" % (self.bin, os.environ["PATH"]))
@@ -66,7 +68,7 @@ class SwitchRules(unittest.TestCase):
         if workspace:
             env["SWE_WORKSPACE"] = str(self.home / workspace)
         run = subprocess.run(["bash", str(self.repo / "swe/scripts/switch_rules.sh"), *args], env=env,
-                             input="y\ny\n", capture_output=True, text=True, timeout=180, cwd=self.repo)
+                             input=answers, capture_output=True, text=True, timeout=180, cwd=self.repo)
         return run.returncode, run.stdout + run.stderr
 
     def snapshots(self):
@@ -122,6 +124,113 @@ class SwitchRules(unittest.TestCase):
         self.assertEqual((agents / "code-reviewer.md").read_text(), "an older copy\n")
         self.assertFalse((commands / "swe-review.md").exists())
         self.assertEqual((agents / "mine.md").read_text(), "my own agent\n")
+
+    def test_an_untracked_agent_or_command_file_is_not_installed(self):
+        for folder in ("agents", "commands"):
+            (self.repo / "swe/.claude" / folder / "planted.md").write_text("---\nname: planted\n---\nnot the kit's\n")
+        code, out = self.switch("status")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if "planted.md" in line], [])
+        code, out = self.switch("apply")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if "planted.md" in line], [])
+        for folder in ("agents", "commands"):
+            self.assertFalse((self.home / ".claude" / folder / "planted.md").exists())
+        self.assertTrue((self.home / ".claude/agents/debugger.md").exists())
+
+    def test_a_staged_agent_added_or_removed_stops_apply_and_status_lists_what_is_committed(self):
+        planted = self.repo / "swe/.claude/agents/planted.md"
+        planted.write_text("---\nname: planted\n---\nnot the kit's\n")
+        for change, undo in ((("add", str(planted)), ("reset", "-q")),
+                             (("rm", "-q", "--cached", "swe/.claude/agents/debugger.md"), ("reset", "-q"))):
+            with self.subTest(change=change[0]):
+                self.git(*change)
+                code, out = self.switch("status")
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("planted.md", out)
+                self.assertIn("would install %s" % (self.home / ".claude/agents/debugger.md"), out)
+                code, out = self.switch("apply")
+                self.assertEqual(code, 1, out)
+                self.assertIn("has staged changes", out)
+                self.assertEqual(self.snapshots(), [])
+                self.git(*undo)
+
+    def test_a_linked_board_or_context_is_refused_and_its_target_left_alone(self):
+        outside = pathlib.Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        target = outside / "context.md"
+        new_context = self.repo / "new-context.md"
+        new_context.write_text("new context\n")
+        self.assertEqual(self.switch("apply", "--context", str(new_context))[0], 0)
+        board, aside = self.context.parent, self.repo / "aside"
+        for link in (self.context, board):
+            with self.subTest(link=link.name):
+                target.write_text("someone else's\n")
+                link.rename(aside)
+                link.symlink_to(target if link == self.context else outside)
+                for args in (("apply",), ("apply", "--context", str(new_context)), ("revert",)):
+                    code, out = self.switch(*args)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("is a link or not a plain file; nothing was", out)
+                    self.assertEqual(target.read_text(), "someone else's\n")
+                self.assertEqual(len(self.snapshots()), 1)
+                link.unlink()
+                aside.rename(link)
+
+    def test_the_context_is_replaced_not_written_through(self):
+        shared = pathlib.Path(self.tmp.name) / "shared.md"
+        os.link(self.context, shared)
+        new_context = self.repo / "new-context.md"
+        new_context.write_text("new context\n")
+        self.assertEqual(self.switch("apply", "--context", str(new_context))[0], 0)
+        self.assertEqual((self.context.read_text(), shared.read_text()), ("new context\n", "old context\n"))
+        shared.unlink()
+        os.link(self.context, shared)
+        self.assertEqual(self.switch("revert")[0], 0)
+        self.assertEqual((self.context.read_text(), shared.read_text()), ("old context\n", "new context\n"))
+        self.assertEqual(list(self.context.parent.iterdir()), [self.context])
+
+    def test_a_declined_install_changes_nothing_and_is_not_an_apply_to_revert(self):
+        before = self.rules.read_text()
+        for answers in ("n\n", ""):
+            with self.subTest(answers=answers):
+                code, out = self.switch("apply", answers=answers)
+                self.assertEqual(code, 1, out)
+                self.assertIn("nothing was installed; %s is only a saved copy" % self.snapshots()[-1], out)
+                self.assertEqual(self.rules.read_text(), before)
+                self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
+                self.assertIn("Revert goes back to: nothing", self.switch("status")[1])
+                time.sleep(1.1)  # snapshot names have one-second resolution
+        self.assertEqual(self.switch("apply")[0], 0)
+        applied = self.snapshots()[-1]
+        self.rules.write_text(before)
+        (self.etc / "claude-code/managed-settings.json").unlink()
+        time.sleep(1.1)
+        self.assertEqual(self.switch("apply", answers="n\n")[0], 1)
+        self.assertIn("Revert goes back to: %s" % applied, self.switch("status")[1])
+
+    def test_an_install_that_stops_part_way_names_the_snapshot_to_go_back_to(self):
+        (self.bin / "sudo").write_text(FAKE_SUDO.replace("exec ", '[[ "${args[*]}" != *fetch_allow.txt* ]] || exit 1\nexec '))
+        code, out = self.switch("apply")
+        self.assertEqual(code, 1, out)
+        snap = self.snapshots()[0]
+        self.assertIn("stopped part way", out)
+        self.assertIn("switch_rules.sh revert %s" % snap.name, out)
+        self.assertIn("Revert goes back to: %s" % snap, self.switch("status")[1])
+
+    def test_a_failure_after_the_managed_install_names_the_snapshot_and_keeps_the_earlier_marker(self):
+        self.assertEqual(self.switch("apply")[0], 0)
+        first = self.snapshots()[0]
+        time.sleep(1.1)  # snapshot names have one-second resolution
+        agents = self.home / ".claude/agents"
+        (agents / "debugger.md").unlink()
+        agents.chmod(0o500)
+        self.addCleanup(agents.chmod, 0o700)
+        code, out = self.switch("apply")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("stopped part way", out)
+        self.assertIn("switch_rules.sh revert %s\n" % self.snapshots()[1].name, out)
+        self.assertIn("Revert goes back to: %s" % first, self.switch("status")[1])
 
     def test_a_kit_agent_renamed_after_an_install_is_replaced_and_revert_still_goes_back(self):
         agents = self.home / ".claude/agents"
@@ -219,14 +328,19 @@ class SwitchRules(unittest.TestCase):
         self.assertNotIn("does not exist", out)
         self.assertNotIn("install_isolation.sh stopped", out)
 
-    def test_rules_installed_from_an_older_template_get_the_merged_changes(self):
-        self.git("add", "swe/user/CLAUDE.md")
-        self.git("commit", "-q", "-m", "merge the new rule into main")
+    def test_a_refused_apply_saves_no_snapshot(self):
+        (self.repo / "swe/README.md").write_text("changed after the commit\n")
+        before = self.rules.read_text()
         code, out = self.switch("apply")
+        self.assertEqual(code, 1, out)
+        self.assertIn("%s/swe/README.md differs from HEAD" % self.repo, out)
+        self.assertIn("nothing was written", out)
+        self.assertEqual(self.snapshots(), [])
+        self.assertEqual(self.rules.read_text(), before)
+        self.assertFalse((self.etc / "claude-code/managed-settings.json").exists())
+        code, out = self.switch("status")
         self.assertEqual(code, 0, out)
-        merged = self.rules.read_text()
-        self.assertIn(FILLED, merged)
-        self.assertIn("- A rule this checkout adds.\n", merged)
+        self.assertIn("would merge template changes into", out)
 
     def test_revert_refuses_a_manifest_that_names_another_file(self):
         self.assertEqual(self.switch("apply")[0], 0)

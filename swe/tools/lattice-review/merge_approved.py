@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import lattice_review as lr
@@ -38,20 +39,31 @@ def write_git(repo, *args):
 
 def run_checks(repo, commit, checks, say):
     """Run each check in a temporary worktree at the commit, so only committed
-    files count. Raises Stop on the first failure."""
-    tree = os.path.join(str(repo), ".worktrees", "check-" + commit[:12])
-    if os.path.isdir(tree):
-        write_git(repo, "worktree", "remove", "--force", tree)
-    added = write_git(repo, "worktree", "add", "-q", "--force", "--detach", tree, commit)
-    if added.returncode:
-        raise Stop("could not make a worktree to run the checks in: %s" % added.stderr.strip())
+    files count. The worktree goes in a new folder under
+    ~/.config/agent-alignment, which the managed rules keep sessions out of,
+    and is removed afterwards; a folder that cannot be removed is reported
+    and leaves the checks' result as it is. Raises Stop on the first failure."""
     try:
+        parent = os.path.expanduser("~/.config/agent-alignment")
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        tree = tempfile.mkdtemp(prefix="check-%s-" % commit[:12], dir=parent)
+    except OSError as error:
+        raise Stop("could not make a folder to run the checks in: %s" % error)
+    try:
+        added = write_git(repo, "worktree", "add", "-q", "--force", "--detach", tree, commit)
+        if added.returncode:
+            raise Stop("could not make a worktree to run the checks in: %s" % added.stderr.strip())
         for command in checks:
             say("check: " + command)
             if subprocess.run(command, shell=True, cwd=tree, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).returncode:
                 raise Stop("this check failed on %s: %s" % (commit[:12], command))
     finally:
         write_git(repo, "worktree", "remove", "--force", tree)
+        if os.path.lexists(tree):
+            try:
+                shutil.rmtree(tree)
+            except OSError as error:
+                say("could not remove %s after the checks: %s" % (tree, error))
 
 
 def merge_approved(repo, board, main, short_ids, checks, comments_of, say=print, push=True, skip_unapproved=False,

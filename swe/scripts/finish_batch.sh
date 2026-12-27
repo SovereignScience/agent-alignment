@@ -31,10 +31,15 @@
 # closed is left as it is.
 set -euo pipefail
 
-work=$(mktemp -d)
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+swe=$(dirname "$here")
+source "$here/git_elsewhere.sh"
+source "$here/kit_files.sh"
+work=$(private_folder)
 trap 'code=$?; rm -rf "${work:?}"; echo "== finish_batch ended with exit $code"; exit "$code"' EXIT
 stop() { echo "STOP: $*" >&2; exit 1; }
 phase() { echo; echo "== Phase $1"; }
+if held=$(git_environment_elsewhere); then stop "$held; nothing was done"; fi
 
 actor="" projects=() after=() ids=()
 while [ $# -gt 0 ]; do
@@ -49,9 +54,7 @@ done
 [[ $actor == human:?* ]] || stop "--actor is a person, human:<name>"
 [ ${#ids[@]} -gt 0 ] || stop "name at least one task"
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/git_elsewhere.sh"
-tools="$(dirname "$here")/tools/lattice-review"
+tools="$swe/tools/lattice-review"
 command -v lattice >/dev/null || stop "lattice is not on PATH"
 common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || stop "$here is not in a Git repository"
 root=$(dirname "$common")
@@ -62,14 +65,15 @@ for project in "${projects[@]}"; do
     [ -f "$project/.lattice/config.json" ] || stop "$project has no board"
 done
 
-board() { git -C "$root/.lattice" "$@"; }
+board() { board_git "$root" "$@"; }
 board_sync() {
     [ -f "$root/.lattice/config.json" ] || stop "there is no board at $root"
+    local held path
+    held=$(board_pinned "$root") || stop "$held; nothing was done to the board"
     [ -z "$(board rev-parse --show-cdup 2>/dev/null || echo none)" ] || stop "the board at $root has no repository of its own"
     git -C "$root" check-ignore -q .lattice/config.json || stop "source Git can still see the board at $root"
     [ "$(board branch --show-current)" = main ] || stop "the board at $root is not on its main branch"
     ! board rev-parse -q --verify MERGE_HEAD >/dev/null || stop "a merge is in progress in the board at $root"
-    local path
     for path in events tasks plans artifacts notes archive ids.json config.json context.md; do
         if [ -e "$root/.lattice/$path" ]; then board add -- "$path"; fi
     done
