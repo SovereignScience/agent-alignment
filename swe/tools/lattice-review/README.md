@@ -271,7 +271,8 @@ install or deploy as a criterion; its evidence is what lets the task
 close. The dashboard's status control is held to the
 same rule for tasks that have work; tasks without commits (decisions,
 spikes) need only evidence on every open criterion. A criterion whose
-newest linked note opens with "Not met" counts as open. Completion is `lattice status <ID> done
+newest linked note opens with "Not met", or was written before the
+criterion was last revised, counts as open. Completion is `lattice status <ID> done
 --no-auto-review` with the review already on the task; the command
 itself is not gated, so agents never run it (`lattice complete` only
 works with a status literally named `review`). A Plannotator run that exits with an error or
@@ -320,8 +321,10 @@ task whose commits the branch carries, lets you resolve an open thread,
 and records a yes as a review bound to those commits. The
 record starts "Owner approved (terminal", so it says no diff was opened
 in Plannotator. `close` marks done what Mark done would allow, and asks
-before clearing a flag that still asks you something. `evidence` asks
-once, naming the tasks, criteria and actor, before it records a note.
+before clearing a flag that still asks you something. `evidence` shows
+each criterion's text and why it is not met, and asks once, naming the
+tasks, criteria and actor, before it records a note. It skips a
+criterion already met for its current text.
 All three read answers from the terminal (`/dev/tty`), not stdin, and
 with no terminal they stop and write nothing. That stops a piped answer;
 a program that makes a terminal of its own, such as `script`, can still
