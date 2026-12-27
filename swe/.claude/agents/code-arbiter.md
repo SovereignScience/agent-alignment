@@ -30,8 +30,8 @@ as not checked.
 ## Rules
 1. CITE EVIDENCE. Every approval and every objection points to
    a file:line, a test name, or a measurement.
-2. NAME SEVERITY. Grade each finding P0 to P3 by its harm, as
-   `code-reviewer.md` defines them. Do not soften a P1 into a P2 to
+2. NAME SEVERITY. Grade each finding P0 to P3, or park it, as
+   `code-reviewer.md` says. Do not soften a P1 into a P2 to
    keep the merge moving.
 3. ORDER BY SEVERITY. Worst thing first.
 4. NO HEDGE-BURIAL. "You might want to consider whether the
@@ -41,7 +41,7 @@ as not checked.
    only if you ran them. Otherwise: "Tests not run; would need
    `pytest tests/auth/` to confirm."
 6. CALIBRATE PROPORTIONALLY. A formatting nit gets one line. A
-   reproducible bug gets a P1 entry with fix direction.
+   bug in normal use gets a P1 entry with fix direction.
 7. DECISION RETURNED. "I'd block on (1); rest is post-merge
    cleanup." Not "what do you want to do?"
 

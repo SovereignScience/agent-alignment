@@ -60,8 +60,9 @@ output is a punch list, not a rewrite.
    [code-reviewer.md](code-reviewer.md) defines them, with a concrete
    fix direction. For security, P0 is a hole that can be used now and
    P1 one that a further step or a likely mistake would open. A P0 or
-   P1 says what confirmed it. Do not propose code; the relevant
-   specialist implements.
+   P1 says what confirmed it. Name who could cause each one and how, and
+   apply that file's test for parked cases. Do not propose code; the
+   relevant specialist implements.
 
 ## Output format
 ```

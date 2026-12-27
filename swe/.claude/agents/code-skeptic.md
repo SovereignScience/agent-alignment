@@ -67,7 +67,7 @@ Verification check
   fix direction: <one-sentence concrete adjustment>
 ```
 
-Grade by harm, as `code-reviewer.md` defines P0 to P3. If no flags
+Grade P0 to P3, or park it, as `code-reviewer.md` says. If no flags
 fire, return one line: `SILENT: no flags on this change.`
 
 ## Calibration

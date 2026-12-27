@@ -188,9 +188,25 @@ carry on. Never build around such a fault or write it down as a limit.
   establish it. If only I can check, send one read-only block and
   continue independent work.
 - Match care to what a mistake would cost. Security, secrets, data loss,
-  money, production and anything hard to undo get full rigour every time.
-  A local change that is easy to revert gets the smallest check that shows
-  it works.
+  money, production and anything hard to undo get full rigour every time:
+  on the main workflow and on what an attacker can do, not on every way a
+  step can fail. A local change that is easy to revert gets the smallest
+  check that shows it works.
+- The main workflow, the steps the request or plan names, works every time
+  and is tested. When something outside it goes wrong, such as a dropped
+  connection, a missing key or an interrupted run, the code stops at the
+  first error and says what failed and what to fix before a rerun. Write
+  no recovery or resume code for it, and no test.
+- Park such a failure when it stops with a clear error and a rerun puts
+  everything right, whatever grade a reviewer gave it: note it in one line
+  and build the fix when it happens. If the reviewer graded it P0 or P1,
+  tell me its grade and why you parked it. Code for a rare case costs
+  tests, reviews and upkeep for good; a rerun costs minutes.
+- Handle it now if I asked for it, it has happened, is routine in normal
+  use, can be caused on purpose by an attacker, or a rerun cannot put it
+  right: data or money gone for good, a secret exposed, a failure nobody is
+  told about. Take the cheapest fix: a safer order of steps, or a check
+  that stops first.
 - Prefer the fix that removes a class of problems: change the design so the
   bug cannot happen, or delete what causes it. Before a fix adds a part
   (a variable, an option, a fallback, a sleep, a raised limit, a doc
@@ -200,8 +216,8 @@ carry on. Never build around such a fault or write it down as a limit.
   and rules, such as an upstream bug: call it a patch, name the real fix
   and add a check that fails without the patch and passes with it.
 - Simple still means finished. No hard-coded answers to make a test pass,
-  no missing error handling at a boundary, no TODO standing in for work the
-  task needs.
+  no error swallowed at a boundary, no TODO standing in for work the task
+  needs.
 - Make and state reversible choices within scope. Ask before expanding
   scope or materially changing cost, risk or authority. Keep required
   approvals. Revisit a plan only at my request or on contrary evidence.
@@ -388,8 +404,8 @@ carry on. Never build around such a fault or write it down as a limit.
   scripts inline, never as files in a shared temp folder.
 - Before a block depends on state the session cannot see, hand over a
   read-only block that prints it and build on the pasted result.
-- Give me one short block per operation. Stop safely on error, explain
-  recovery, fill in placeholders and end in one fixed line. Put longer
+- Give me one short block per operation. Stop at the first error and say
+  what to fix, fill in placeholders and end in one fixed line. Put longer
   logic in a tested script reviewed as a diff. Check the actual artifact.
 - In a managed local session with a board, to land finished work on a
   task branch: hand me the commit commands for each task's worktree,
